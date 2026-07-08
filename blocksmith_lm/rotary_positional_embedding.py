@@ -1,0 +1,35 @@
+import math
+import torch
+import torch.nn as nn
+
+class RotaryPositionalEmbedding(nn.Module):
+
+    def __init__(self, theta: float, d_k: int, max_seq_len: int, device=None):
+        super().__init__()
+        self.theta = theta
+        self.d_k = d_k
+        self.max_seq_len = max_seq_len
+        self.device = device
+        self.cos_cache = torch.zeros(max_seq_len, d_k//2, device=device, dtype=torch.float32)
+        self.sin_cache = torch.zeros(max_seq_len, d_k//2, device=device, dtype=torch.float32)
+        for i in range(max_seq_len):
+            for k in range(d_k//2):
+                full_position = i / (theta ** (((2 * k) / d_k)))
+                self.cos_cache[i, k] = math.cos(full_position)
+                self.sin_cache[i, k] = math.sin(full_position)
+        
+    def forward(self, x: torch.Tensor, token_positions: torch.Tensor) -> torch.Tensor:
+        """Forward pass for the RotaryPositionalEmbedding module."""
+        # Shape checkpoint:
+        # x:                (batch, seq, d_model)
+        # after reshape:    (batch, seq, 2)
+        # after flip:       (batch, seq, 2)
+        # after multiply:   (batch, seq, 2)
+        # after repeat:     (batch, seq, 2)
+        # after add:        (batch, seq, d_model)
+        
+        x_prime = x.reshape(-1, 2).flip(-1)
+        x_prime = x_prime * torch.tensor([-1, 1], device=x.device, dtype=x.dtype)
+        x_prime = x_prime.reshape(x.shape)
+        x_prime = x * torch.repeat_interleave(self.cos_cache[token_positions, :], 2, dim=-1).to(x.dtype) + x_prime * torch.repeat_interleave(self.sin_cache[token_positions, :], 2, dim=-1).to(x.dtype)
+        return x_prime.reshape(x.shape)
