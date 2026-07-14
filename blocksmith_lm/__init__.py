@@ -49,6 +49,30 @@ from blocksmith_lm.checkpoint import save_checkpoint, load_checkpoint
 # Inference
 from blocksmith_lm.decode import decode_tokens
 
+# Programmatic training / inference entry points live in the (heavy) CLI module
+# blocksmith_lm.llm. They are imported lazily via module __getattr__ below so that
+# `import blocksmith_lm` stays light and running `python -m blocksmith_lm.llm`
+# doesn't trigger the package to re-import that module before it executes as main.
+_LAZY_LLM_EXPORTS = frozenset({
+    "build_language_model",
+    "train_model",
+    "generate_completion",
+    "load_model",
+    "LoadedModel",
+})
+
+
+def __getattr__(name):
+    if name in _LAZY_LLM_EXPORTS:
+        import blocksmith_lm.llm as _llm
+
+        return getattr(_llm, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(list(globals().keys()) + list(_LAZY_LLM_EXPORTS))
+
 __all__ = [
     "__version__",
     # Models
@@ -81,4 +105,10 @@ __all__ = [
     "load_checkpoint",
     # Inference
     "decode_tokens",
+    # Programmatic entry points
+    "build_language_model",
+    "train_model",
+    "generate_completion",
+    "load_model",
+    "LoadedModel",
 ]

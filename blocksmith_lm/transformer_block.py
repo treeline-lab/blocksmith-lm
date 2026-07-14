@@ -20,6 +20,7 @@ class TransformerBlock(nn.Module):
         device: torch.device = None,
         dtype: torch.dtype = None,
         pos_encoding: str = "rope",
+        use_alibi: bool = False,
     ):
 
         super().__init__()
@@ -29,11 +30,12 @@ class TransformerBlock(nn.Module):
         self.theta = theta
         self.d_ff = d_ff
         self.pos_encoding = pos_encoding
+        self.use_alibi = use_alibi
         self.ln1 = RMSNorm(d_model, device=device, dtype=dtype)
         if pos_encoding == "rope":
             self.attn = MultiheadSelfAttentionWithRoPE(d_model, num_heads, max_seq_len, theta, device=device, dtype=dtype)
         else:
-            self.attn = MultiheadSelfAttention(d_model, num_heads, device=device, dtype=dtype)
+            self.attn = MultiheadSelfAttention(d_model, num_heads, device=device, dtype=dtype, use_alibi=use_alibi)
         self.ffn = SwiGLU(d_model, d_ff, device=device, dtype=dtype)
         self.ln2 = RMSNorm(d_model, device=device, dtype=dtype)
 

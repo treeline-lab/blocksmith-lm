@@ -4,7 +4,7 @@ import re
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO, NamedTuple
+from typing import BinaryIO, Callable, NamedTuple
 
 from blocksmith_lm.train_bpe import (
     build_fixed_vocab,
@@ -1286,6 +1286,84 @@ def inference(args: argparse.Namespace) -> None:
     run_inference_chat(loaded, max_new_tokens=args.max_new_tokens)
 
 
+def train_model(
+    model: torch.nn.Module,
+    train_tokens,
+    *,
+    max_iters: int,
+    batch_size: int,
+    context_length: int,
+    device: str | torch.device = "cpu",
+    optimizer: torch.optim.Optimizer | None = None,
+    lr_max: float = 1e-3,
+    lr_min: float = 1e-4,
+    warmup_iters: int = 0,
+    cosine_iters: int | None = None,
+    grad_clip: float = 0.0,
+    betas: tuple[float, float] = (0.9, 0.999),
+    eps: float = 1e-8,
+    weight_decay: float = 0.01,
+    start_iteration: int = 0,
+    log_every: int = 1,
+    on_log: Callable[[int, float, float, float], None] | None = None,
+    ckpt_every: int = 0,
+    on_checkpoint: Callable[[int, torch.nn.Module, torch.optim.Optimizer], None] | None = None,
+) -> tuple[torch.nn.Module, torch.optim.Optimizer]:
+    """Run the core training loop programmatically (no argparse, no file I/O).
+
+    Steps ``model`` for ``max_iters`` iterations of AdamW with a cosine learning-rate
+    schedule and optional gradient clipping, sampling batches from the flat token
+    array ``train_tokens``. All side effects are delegated to optional callbacks so
+    this stays usable as a library entry point:
+
+      - ``on_log(iteration, train_loss, train_accuracy, lr)`` is called on iteration 1
+        and every ``log_every`` iterations.
+      - ``on_checkpoint(iteration, model, optimizer)`` is called every ``ckpt_every``
+        iterations when ``ckpt_every > 0``.
+
+    If ``optimizer`` is None an :class:`AdamW` is created from ``lr_max``/``betas``/
+    ``eps``/``weight_decay``; ``cosine_iters`` defaults to ``max_iters``. Returns
+    ``(model, optimizer)``.
+    """
+    api = load_training_api()
+    if not isinstance(device, torch.device):
+        device = torch.device(device)
+    if cosine_iters is None:
+        cosine_iters = max_iters
+    if optimizer is None:
+        optimizer = api["AdamW"](
+            model.parameters(),
+            lr=lr_max,
+            betas=betas,
+            eps=eps,
+            weight_decay=weight_decay,
+        )
+
+    model.train()
+    for iteration in range(start_iteration + 1, max_iters + 1):
+        lr = api["get_lr_cosine_schedule"](
+            iteration, lr_max, lr_min, warmup_iters, cosine_iters
+        )
+        set_optimizer_lr(optimizer, lr)
+
+        x, y = api["data_loading"](train_tokens, batch_size, context_length, str(device))
+        optimizer.zero_grad()
+        logits = model(x)
+        loss = api["cross_entropy_loss"](logits, y)
+        loss.backward()
+        if grad_clip > 0:
+            api["gradient_clipping"](model.parameters(), grad_clip)
+        optimizer.step()
+
+        if on_log is not None and (iteration == 1 or iteration % log_every == 0):
+            on_log(iteration, float(loss.item()), batch_token_accuracy(logits, y), lr)
+
+        if on_checkpoint is not None and ckpt_every > 0 and iteration % ckpt_every == 0:
+            on_checkpoint(iteration, model, optimizer)
+
+    return model, optimizer
+
+
 def train(args: argparse.Namespace) -> None:
     """Run the training loop for TransformerLM."""
     run_dir = setup_run_directory(args)
@@ -1403,50 +1481,37 @@ def train(args: argparse.Namespace) -> None:
         start_iteration = api["load_checkpoint"](args.resume, model, optimizer)
         print(f"Resumed from {args.resume} at iteration {start_iteration}")
 
-    for iteration in range(start_iteration + 1, args.max_iters + 1):
-        lr = api["get_lr_cosine_schedule"](
-            iteration,
-            args.lr_max,
-            args.lr_min,
-            args.warmup_iters,
-            args.cosine_iters,
-        )
-        set_optimizer_lr(optimizer, lr)
+    def _on_log(iteration, train_loss, train_accuracy, lr):
+        if valid_tokens is not None and args.val_batches > 0:
+            val_loss, val_accuracy = evaluate(model, valid_tokens, args, api)
+            log_metrics(iteration, train_loss, train_accuracy, val_loss, val_accuracy, lr)
+        else:
+            log_metrics(iteration, train_loss, train_accuracy, lr=lr)
 
-        x, y = api["data_loading"](
-            train_tokens, args.batch_size, args.context_length, args.device
-        )
-        optimizer.zero_grad()
-        logits = model(x)
-        loss = api["cross_entropy_loss"](logits, y)
-        loss.backward()
+    def _on_checkpoint(iteration, ckpt_model, ckpt_optimizer):
+        out_path = checkpoint_path_for_iteration(args, iteration)
+        api["save_checkpoint"](ckpt_model, ckpt_optimizer, iteration, out_path)
+        print(f"Saved checkpoint: {out_path}")
 
-        if args.grad_clip > 0:
-            api["gradient_clipping"](model.parameters(), args.grad_clip)
-
-        optimizer.step()
-
-        should_log = iteration == 1 or iteration % args.log_every == 0
-        if should_log:
-            train_loss = float(loss.item())
-            train_accuracy = batch_token_accuracy(logits, y)
-            if valid_tokens is not None and args.val_batches > 0:
-                val_loss, val_accuracy = evaluate(model, valid_tokens, args, api)
-                log_metrics(
-                    iteration,
-                    train_loss,
-                    train_accuracy,
-                    val_loss,
-                    val_accuracy,
-                    lr,
-                )
-            else:
-                log_metrics(iteration, train_loss, train_accuracy, lr=lr)
-
-        if args.ckpt_every > 0 and iteration % args.ckpt_every == 0:
-            out_path = checkpoint_path_for_iteration(args, iteration)
-            api["save_checkpoint"](model, optimizer, iteration, out_path)
-            print(f"Saved checkpoint: {out_path}")
+    train_model(
+        model,
+        train_tokens,
+        max_iters=args.max_iters,
+        batch_size=args.batch_size,
+        context_length=args.context_length,
+        device=args.device,
+        optimizer=optimizer,
+        lr_max=args.lr_max,
+        lr_min=args.lr_min,
+        warmup_iters=args.warmup_iters,
+        cosine_iters=args.cosine_iters,
+        grad_clip=args.grad_clip,
+        start_iteration=start_iteration,
+        log_every=args.log_every,
+        on_log=_on_log,
+        ckpt_every=args.ckpt_every,
+        on_checkpoint=_on_checkpoint,
+    )
 
     if args.save_final:
         final_path = args.final_ckpt or args.ckpt

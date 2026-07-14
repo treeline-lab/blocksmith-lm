@@ -8,12 +8,16 @@ def scaled_dot_product_attention(
     K: Float[Tensor, " ... keys d_k"],
     V: Float[Tensor, " ... keys d_v"],
     mask: Bool[Tensor, " ... queries keys"] | None = None,
+    bias: Float[Tensor, " ... queries keys"] | None = None,
 ) -> Float[Tensor, " ... queries d_v"]:
-    """Attention(Q,K,V) = softmax(QK^T / sqrt(d_k)) V with optional boolean mask."""
+    """Attention(Q,K,V) = softmax(QK^T / sqrt(d_k) + bias) V with optional boolean mask."""
 
     QK = einsum(Q, K, "... queries d_k, ... keys d_k -> ... queries keys")
     d_k = Q.shape[-1]
     QK = QK / torch.sqrt(torch.tensor(d_k, device=Q.device, dtype=Q.dtype))
+
+    if bias is not None:
+        QK = QK + bias
 
     row_valid = None
     if mask is not None:

@@ -6,7 +6,7 @@ It is intended as a readable research and experimentation codebase: the main mod
 
 ## Status
 
-The core transformer implementation is stable and used by the `finite-automata-microscope` paper experiments. Additional tests, documentation, and CLI polish are ongoing.
+The core transformer implementation is stable and used by several research paper experiments. Additional tests, documentation, and CLI polish are ongoing.
 
 ## Package
 
@@ -41,6 +41,7 @@ blocksmith_lm
 - Checkpoint save/load helpers
 - Data loading and training utilities
 - Text decoding/inference helpers
+- Programmatic `train_model` / `generate_completion` entry points (drive training and inference from Python, no CLI)
 
 ## Development Setup
 
@@ -116,11 +117,11 @@ The constant `DEFAULT_INPUT` in `blocksmith_lm.llm` remains the conventional Tin
 
 The training CLI supports three decoder layouts via `--model`:
 
-| `--model` | Class | Depth flag | Notes |
-|-----------|-------|------------|-------|
-| `plain` (default) | `TransformerLM` | `--layers` | Stacked blocks, each with its own weights |
-| `looped` | `LoopedTransformerLM` | `--loops` | One shared `TransformerBlock` applied repeatedly |
-| `mlp` | `MLPLM` | `--layers` | Stacked per-position MLP blocks, no attention; `--heads`, `--theta`, and `--loops` are ignored |
+| `--model`         | Class                 | Depth flag | Notes                                                                                          |
+| ----------------- | --------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
+| `plain` (default) | `TransformerLM`       | `--layers` | Stacked blocks, each with its own weights                                                      |
+| `looped`          | `LoopedTransformerLM` | `--loops`  | One shared `TransformerBlock` applied repeatedly                                               |
+| `mlp`             | `MLPLM`               | `--layers` | Stacked per-position MLP blocks, no attention; `--heads`, `--theta`, and `--loops` are ignored |
 
 Examples:
 
@@ -168,6 +169,38 @@ from blocksmith_lm.tokenizer import Tokenizer
 from blocksmith_lm.adamw import AdamW
 ```
 
+## Programmatic training and inference
+
+Training and generation are also exposed as argparse-free functions, so the library
+can be driven directly from Python (the same core logic used by the `--train` CLI):
+
+```python
+import numpy as np, torch
+from blocksmith_lm import build_language_model, train_model, generate_completion
+
+model = build_language_model(
+    "plain", vocab_size=vocab_size, context_length=128, num_layers=4, num_loops=1,
+    d_model=256, num_heads=8, d_ff=1024, theta=10000.0,
+    device=torch.device("cpu"), dtype=None,
+)
+
+# tokens: a flat 1-D numpy array of token ids
+train_model(
+    model, tokens, max_iters=1000, batch_size=32, context_length=128,
+    lr_max=3e-3, warmup_iters=100, grad_clip=1.0,
+    on_log=lambda it, loss, acc, lr: print(it, loss),
+)
+
+text = generate_completion(
+    model, tokenizer, "Once upon a time",
+    max_new_tokens=64, context_length=128, device=torch.device("cpu"),
+)
+```
+
+`train_model` runs the same optimization loop as the CLI; file side effects (metrics,
+checkpoints) are delegated to optional `on_log` / `on_checkpoint` callbacks. To reload
+a trained run from disk for generation, use `load_model` / `LoadedModel`.
+
 ## Repository Layout
 
 Expected layout:
@@ -198,6 +231,4 @@ Large artifacts such as model checkpoints, tokenized corpora, and training runs 
 
 ## Roadmap
 
-- Expose programmatic `train`/`generate` entry points (training and inference
-  logic currently lives in the `blocksmith_lm.llm` CLI)
 - Expand the example suite beyond the minimal training script
