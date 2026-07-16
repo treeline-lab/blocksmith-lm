@@ -19,6 +19,9 @@ from blocksmith_lm.transformer_lm import TransformerLM
 from blocksmith_lm.looped_transformer_lm import LoopedTransformerLM
 from blocksmith_lm.mlp_lm import MLPLM
 
+# Activation taps
+from blocksmith_lm.activation_taps import TAP_SITES, apply_tap, set_tap
+
 # Model components
 from blocksmith_lm.transformer_block import TransformerBlock
 from blocksmith_lm.multihead_self_attention import MultiheadSelfAttention
@@ -79,6 +82,10 @@ __all__ = [
     "TransformerLM",
     "LoopedTransformerLM",
     "MLPLM",
+    # Activation taps
+    "TAP_SITES",
+    "apply_tap",
+    "set_tap",
     # Model components
     "TransformerBlock",
     "MultiheadSelfAttention",

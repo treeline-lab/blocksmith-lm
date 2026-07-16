@@ -7,6 +7,7 @@ from blocksmith_lm.scaled_dot_product_attention import scaled_dot_product_attent
 from blocksmith_lm.rotary_positional_embedding import RotaryPositionalEmbedding
 from jaxtyping import Bool, Int
 from blocksmith_lm.linear import Linear
+from blocksmith_lm.activation_taps import apply_tap
 
 class MultiheadSelfAttentionWithRoPE(nn.Module):
 
@@ -30,6 +31,7 @@ class MultiheadSelfAttentionWithRoPE(nn.Module):
         self.v_proj = Linear(d_model, d_model, device=device, dtype=dtype)
         self.output_proj = Linear(d_model, d_model, device=device, dtype=dtype)
         self.RoPE = RotaryPositionalEmbedding(theta, self.d_k, max_seq_len, device=device)
+        self.tap = None  # see blocksmith_lm.activation_taps
 
     def forward(
         self,
@@ -65,6 +67,11 @@ class MultiheadSelfAttentionWithRoPE(nn.Module):
         Q = self.RoPE(Q, final_token_positions)
         K = self.RoPE(K, final_token_positions)
 
+        # Tapped before the padding mask so padded positions stay zero.
+        Q = apply_tap(self.tap, "q_post_rope", Q)
+        K = apply_tap(self.tap, "k_post_rope", K)
+        V = apply_tap(self.tap, "value_vectors", V)
+
         if attention_mask is not None:
             pad = attention_mask.unsqueeze(1).unsqueeze(-1)
             Q = Q.masked_fill(~pad, 0.0)
@@ -84,12 +91,14 @@ class MultiheadSelfAttentionWithRoPE(nn.Module):
         else:
             mask = causal
 
-        O = scaled_dot_product_attention(Q, K, V, mask=mask)
+        O = scaled_dot_product_attention(Q, K, V, mask=mask, tap=self.tap)
 
         # Rearrange the output features to the sequence length dimension
         O = rearrange(O, "... num_heads seq_len d_k -> ... seq_len (num_heads d_k)") # after: (batch, seq_len, d_model)
 
         # Project the output features to the output dimension
         O = self.output_proj(O) # after: ..., seq_len, d_model)
+
+        O = apply_tap(self.tap, "attention_output", O)
 
         return O

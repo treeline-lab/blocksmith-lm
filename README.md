@@ -34,6 +34,7 @@ blocksmith_lm
 - Looped variant with weight-shared depth (`LoopedTransformerLM`, CLI: `--model looped`)
 - Attention-free per-position MLP language model (`MLPLM`, CLI: `--model mlp`)
 - Multi-head self-attention with optional RoPE
+- Activation taps for observing or rewriting intermediate tensors (`set_tap`, `TAP_SITES`)
 - Transformer blocks with RMSNorm and SwiGLU
 - BPE tokenizer utilities
 - Cross-entropy loss and softmax utilities
@@ -168,6 +169,52 @@ from blocksmith_lm.mlp_lm import MLPLM
 from blocksmith_lm.tokenizer import Tokenizer
 from blocksmith_lm.adamw import AdamW
 ```
+
+## Activation taps
+
+Research code often needs to read or modify tensors that live inside the
+forward pass — attention logits, softmax weights, post-RoPE queries — which
+standard PyTorch forward hooks cannot reach because they only see module
+inputs and outputs. The tap mechanism places named sites directly on those
+tensors.
+
+A tap is a callable `(site_name, tensor) -> tensor | None`. Returning a tensor
+replaces the value at that site; returning `None` leaves it unchanged. With no
+tap installed (the default), the forward pass is untouched.
+
+```python
+import torch
+from blocksmith_lm import TransformerLM, set_tap, TAP_SITES
+
+model = TransformerLM(...)
+
+# Log the attention entropy of every layer.
+def entropy_tap(site, value):
+    if site == "softmax_output":
+        entropy = -(value * value.clamp_min(1e-12).log()).sum(-1).mean()
+        print(f"attention entropy: {entropy.item():.3f}")
+    return None
+
+set_tap(model, entropy_tap)          # install on every module that supports taps
+logits = model(token_ids)
+set_tap(model, None)                 # remove
+
+# Or tap a single layer only:
+model.layers[3].attn.tap = my_tap
+```
+
+`TAP_SITES` lists the available site names in forward-pass order:
+`rope_cos`, `rope_sin`, `q_post_rope`, `k_post_rope`, `value_vectors`,
+`attention_logits`, `softmax_output`, `attention_output`, `mlp_output`,
+`residual_stream`. Site placement is documented in
+`blocksmith_lm/activation_taps.py`. Taps carry no overhead when unset beyond a
+`None` check per site, and gradients flow through replacement tensors, so taps
+can be used during training as well as inference.
+
+Current coverage is the RoPE attention path (`MultiheadSelfAttentionWithRoPE`)
+plus `TransformerBlock`; the non-RoPE attention module only fires the shared
+`attention_logits` / `softmax_output` sites if a tap is passed to
+`scaled_dot_product_attention` directly.
 
 ## Programmatic training and inference
 

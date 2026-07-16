@@ -2,6 +2,7 @@ import torch
 from jaxtyping import Float, Bool
 from torch import Tensor
 from einops import einsum
+from blocksmith_lm.activation_taps import Tap, apply_tap
 
 def scaled_dot_product_attention(
     Q: Float[Tensor, " ... queries d_k"],
@@ -9,6 +10,7 @@ def scaled_dot_product_attention(
     V: Float[Tensor, " ... keys d_v"],
     mask: Bool[Tensor, " ... queries keys"] | None = None,
     bias: Float[Tensor, " ... queries keys"] | None = None,
+    tap: Tap | None = None,
 ) -> Float[Tensor, " ... queries d_v"]:
     """Attention(Q,K,V) = softmax(QK^T / sqrt(d_k) + bias) V with optional boolean mask."""
 
@@ -18,6 +20,9 @@ def scaled_dot_product_attention(
 
     if bias is not None:
         QK = QK + bias
+
+    # Tapped before masking so the mask fill value is never rewritten.
+    QK = apply_tap(tap, "attention_logits", QK)
 
     row_valid = None
     if mask is not None:
@@ -29,6 +34,9 @@ def scaled_dot_product_attention(
     QK = QK - QK.max(dim=-1, keepdim=True).values
     weights = torch.exp(QK)
     weights = weights / weights.sum(dim=-1, keepdim=True).clamp_min(1e-12)
+
+    # Tapped before row_valid so fully masked rows stay zero.
+    weights = apply_tap(tap, "softmax_output", weights)
 
     if row_valid is not None:
         weights = weights * row_valid

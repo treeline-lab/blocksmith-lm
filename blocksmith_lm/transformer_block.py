@@ -8,6 +8,7 @@ from blocksmith_lm.multihead_self_attention import MultiheadSelfAttention
 from jaxtyping import Bool, Int
 from blocksmith_lm.rmsnorm import RMSNorm
 from blocksmith_lm.swiglu import SwiGLU
+from blocksmith_lm.activation_taps import apply_tap
 
 class TransformerBlock(nn.Module):
 
@@ -38,6 +39,7 @@ class TransformerBlock(nn.Module):
             self.attn = MultiheadSelfAttention(d_model, num_heads, device=device, dtype=dtype, use_alibi=use_alibi)
         self.ffn = SwiGLU(d_model, d_ff, device=device, dtype=dtype)
         self.ln2 = RMSNorm(d_model, device=device, dtype=dtype)
+        self.tap = None  # see blocksmith_lm.activation_taps
 
     def forward(
         self,
@@ -57,6 +59,8 @@ class TransformerBlock(nn.Module):
         # z = y + FFN(Norm2(y))
         normalized_features = self.ln2(residual_features)
         feedforward_features = self.ffn(normalized_features)
+        feedforward_features = apply_tap(self.tap, "mlp_output", feedforward_features)
         output_features = residual_features + feedforward_features
+        output_features = apply_tap(self.tap, "residual_stream", output_features)
 
         return output_features
