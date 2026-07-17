@@ -37,6 +37,7 @@ blocksmith_lm
 - Activation taps for observing or rewriting intermediate tensors (`set_tap`, `TAP_SITES`)
 - Transformer blocks with RMSNorm and SwiGLU
 - BPE tokenizer utilities
+- DFA task machinery: automata with exact per-position ground-truth state, generic builders (ends-with, no-pattern, mod-k counting), and balanced constrained samplers (`dfa.py`, `dfa_sampling.py`). Task catalogs and model vocabularies belong in the paper repositories.
 - Cross-entropy loss and softmax utilities
 - AdamW, learning-rate scheduling, and gradient clipping
 - Checkpoint save/load helpers

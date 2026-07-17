@@ -38,6 +38,15 @@ from blocksmith_lm.softmax import softmax
 from blocksmith_lm.tokenizer import Tokenizer
 from blocksmith_lm.train_bpe import train_bpe
 
+# DFA task machinery
+from blocksmith_lm.dfa import DFA, ends_with_dfa, mod_k_dfa, no_pattern_dfa
+from blocksmith_lm.dfa_sampling import (
+    generate_balanced_dataset,
+    generate_sample,
+    pack_sample,
+    split_train_valid,
+)
+
 # Optimization and training utilities
 from blocksmith_lm.adamw import AdamW
 from blocksmith_lm.sgd import SGD
