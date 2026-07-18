@@ -1,8 +1,8 @@
 # BlocksmithLM
 
-BlocksmithLM is a small, from-scratch decoder-only transformer language model implementation in PyTorch.
+BlocksmithLM is a small, from-scratch language-model implementation in PyTorch, centered on a decoder-only transformer and related research architectures.
 
-It is intended as a readable research and experimentation codebase: the main model components are implemented directly, including embeddings, attention, RoPE, transformer blocks, normalization, optimization utilities, checkpointing, tokenization, and a basic training/inference CLI.
+It is intended as a readable research and experimentation codebase: the main model components are implemented directly, including embeddings, attention (RoPE / ALiBi), transformer and looped / MLP layouts, delta-rule and LSTM recurrences with per-step state hooks, activation taps, normalization, optimization utilities, checkpointing, tokenization, DFA task machinery, and a basic training/inference CLI.
 
 ## Status
 
@@ -33,8 +33,11 @@ blocksmith_lm
 - Decoder-only transformer language model (`TransformerLM`)
 - Looped variant with weight-shared depth (`LoopedTransformerLM`, CLI: `--model looped`)
 - Attention-free per-position MLP language model (`MLPLM`, CLI: `--model mlp`)
-- Multi-head self-attention with optional RoPE
+- Delta-rule family language model (`DeltaRuleLM`, CLI: `--model delta`: DeltaNet / Gated DeltaNet / KDA, plus negative-eigenvalue and DeltaProduct variants)
+- LSTM language model with explicit per-step state (`LSTMLM`, CLI: `--model lstm`)
+- Multi-head self-attention with optional RoPE, learned absolute positions, or ALiBi bias
 - Activation taps for observing or rewriting intermediate tensors (`set_tap`, `TAP_SITES`)
+- Per-step state hooks on recurrent models (`StateHook` / `LSTMStateHook`) for probing or overwriting memory mid-sequence
 - Transformer blocks with RMSNorm and SwiGLU
 - BPE tokenizer utilities
 - DFA task machinery: automata with exact per-position ground-truth state, generic builders (ends-with, no-pattern, mod-k counting), and balanced constrained samplers (`dfa.py`, `dfa_sampling.py`). Task catalogs and model vocabularies belong in the paper repositories.
@@ -117,13 +120,15 @@ The constant `DEFAULT_INPUT` in `blocksmith_lm.llm` remains the conventional Tin
 
 ## Model architectures
 
-The training CLI supports three decoder layouts via `--model`:
+The training CLI supports five layouts via `--model`:
 
-| `--model`         | Class                 | Depth flag | Notes                                                                                          |
-| ----------------- | --------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
-| `plain` (default) | `TransformerLM`       | `--layers` | Stacked blocks, each with its own weights                                                      |
-| `looped`          | `LoopedTransformerLM` | `--loops`  | One shared `TransformerBlock` applied repeatedly                                               |
-| `mlp`             | `MLPLM`               | `--layers` | Stacked per-position MLP blocks, no attention; `--heads`, `--theta`, and `--loops` are ignored |
+| `--model`         | Class                 | Depth flag | Notes                                                                                                      |
+| ----------------- | --------------------- | ---------- | ---------------------------------------------------------------------------------------------------------- |
+| `plain` (default) | `TransformerLM`       | `--layers` | Stacked blocks, each with its own weights                                                                  |
+| `looped`          | `LoopedTransformerLM` | `--loops`  | One shared `TransformerBlock` applied repeatedly                                                           |
+| `mlp`             | `MLPLM`               | `--layers` | Stacked per-position MLP blocks, no attention; `--heads`, `--theta`, and `--loops` are ignored             |
+| `delta`           | `DeltaRuleLM`         | `--layers` | DeltaNet family; `--ctx` is a data window only; `--loops` and `--theta` are ignored                        |
+| `lstm`            | `LSTMLM`              | `--layers` | Explicit `LSTMCell` stack; `--ctx` is a data window only; `--loops`, `--heads`, `--theta`, `--d-ff` ignored |
 
 Examples:
 
@@ -139,18 +144,66 @@ uv run python -m blocksmith_lm.llm --build-vocab --encode --train \
 # Per-position MLP, no attention (--heads and --theta are ignored)
 uv run python -m blocksmith_lm.llm --build-vocab --encode --train \
   -i data/TinyStoriesV2-GPT4-train.txt --model mlp --layers 4
+
+# Gated DeltaNet smoke test
+uv run python -m blocksmith_lm.llm --demo --build-vocab --encode --train \
+  --model delta --gate-mode scalar --layers 2 --max-iters 50
+
+# LSTM smoke test
+uv run python -m blocksmith_lm.llm --demo --build-vocab --encode --train \
+  --model lstm --layers 2 --max-iters 50
 ```
 
-Each run writes `hyperparameters.json` with `model_type` and `num_loops`. Inference reloads the correct class from that file. Runs created before looped support omit `model_type` and load as `plain`.
+Each run writes `hyperparameters.json` with `model_type` (and for delta: `gate_mode`, `beta_max`, `num_householder`, `use_short_conv`, `gate_quantization`). Inference reloads the correct class from that file. Runs created before looped support omit `model_type` and load as `plain`.
+
+`TransformerLM` also accepts options not exposed on the CLI: `pos_encoding="rope"` (default) or `"learned"`, and `use_alibi=True` for ALiBi distance bias (Press et al., 2022) on the non-RoPE attention path. ALiBi is disabled by default.
 
 Full CLI examples: `uv run python -m blocksmith_lm.llm --help`
+
+### Recurrent models and state hooks
+
+`DeltaRuleLM` and `LSTMLM` exist for state-dynamics experiments: the recurrence is run step by step so hooks can read or overwrite memory at any position. They train through the same CLI path as transformers; probing and causal substitution still use the library API.
+
+`DeltaRuleAttention` gate modes (`--gate-mode` / `gate_mode=`):
+
+| `gate_mode` | Architecture   | Notes                                              |
+| ----------- | -------------- | -------------------------------------------------- |
+| `"none"`    | DeltaNet       | No decay gate                                      |
+| `"scalar"`  | Gated DeltaNet | Per-head scalar decay                              |
+| `"channel"` | KDA            | Per-key-channel decay                              |
+
+Additional knobs: `--beta-max 2.0` for the negative-eigenvalue regime, `--num-householder >1` for DeltaProduct, `--gate-quantization bfloat16` so saturated gates are reachable in training, and `--no-short-conv` to disable the depthwise causal short conv. There is no positional encoding — order comes from the recurrence. Sequences are assumed unpadded (bucket by length upstream when not using the CLI windowed loader).
+
+```python
+import torch
+from blocksmith_lm import DeltaRuleLM, LSTMLM
+
+delta = DeltaRuleLM(
+    vocab_size=256, num_layers=2, d_model=128, num_heads=4, d_ff=256,
+    gate_mode="scalar",  # or "none" / "channel"
+)
+lstm = LSTMLM(vocab_size=256, num_layers=2, d_model=128)
+
+# Optional: read or overwrite state at a position (same contract as activation taps,
+# with the position made explicit). Return a replacement tensor/pair, or None.
+def zero_memory(position, state):
+    return torch.zeros_like(state) if position == 3 else None
+
+logits = delta(token_ids, state_hooks={0: zero_memory})
+logits, memories = delta(token_ids, store_states=True)  # one (B, H, T, d_k, d_v) per layer
+```
+
+`LSTMLM` uses the same `state_hooks` / `store_states` pattern; hooks receive and return `(h, c)` pairs.
 
 ## Example Imports
 
 The main classes and utilities are re-exported from the top-level package:
 
 ```python
-from blocksmith_lm import TransformerLM, LoopedTransformerLM, MLPLM, Tokenizer, AdamW
+from blocksmith_lm import (
+    TransformerLM, LoopedTransformerLM, MLPLM, DeltaRuleLM, LSTMLM,
+    Tokenizer, AdamW,
+)
 ```
 
 For a runnable end-to-end example that drives the library directly (no CLI) —
@@ -167,6 +220,8 @@ The fully qualified module paths remain valid and unchanged, if you prefer them:
 from blocksmith_lm.transformer_lm import TransformerLM
 from blocksmith_lm.looped_transformer_lm import LoopedTransformerLM
 from blocksmith_lm.mlp_lm import MLPLM
+from blocksmith_lm.delta_rule_lm import DeltaRuleLM
+from blocksmith_lm.lstm_lm import LSTMLM
 from blocksmith_lm.tokenizer import Tokenizer
 from blocksmith_lm.adamw import AdamW
 ```
@@ -217,6 +272,10 @@ plus `TransformerBlock`; the non-RoPE attention module only fires the shared
 `attention_logits` / `softmax_output` sites if a tap is passed to
 `scaled_dot_product_attention` directly.
 
+For recurrent models, use `state_hooks` / `store_states` on `DeltaRuleLM` and
+`LSTMLM` instead of activation taps — those expose the memory tensors the
+recurrence carries forward (see [Recurrent models and state hooks](#recurrent-models-and-state-hooks)).
+
 ## Programmatic training and inference
 
 Training and generation are also exposed as argparse-free functions, so the library
@@ -257,6 +316,7 @@ Expected layout:
 blocksmith-lm/
   blocksmith_lm/        # Python package source
   tests/                # Package tests
+  examples/             # Smoke scripts and minimal training examples
   data/                 # Local datasets and tokenized corpora; ignored by Git
   runs/                 # Local training outputs and checkpoints; ignored by Git
   pyproject.toml        # Package metadata and dependencies
@@ -267,13 +327,15 @@ blocksmith-lm/
 
 `tests/` is used for package tests.
 
+`examples/` holds runnable demos (`smoke_train.sh`, `minimal_train.py`).
+
 `data/` is for local corpora, vocabularies, merges, token encodings, and other generated or downloaded inputs. These files can be large and should not be committed.
 
 `runs/` is for local experiment outputs: checkpoints, logs, plots, metrics, and generated samples. These files should also stay out of Git unless a small artifact is intentionally added for documentation.
 
 ## Repository Scope
 
-BlocksmithLM is the general-purpose transformer package. Project-specific experiments, paper code, generated datasets, checkpoints, and run artifacts should live in separate repositories or ignored local directories.
+BlocksmithLM is the general-purpose language-model package. Any project-specific experiments, paper code, generated datasets, checkpoints, and run artifacts should live in separate repositories or ignored local directories.
 
 Large artifacts such as model checkpoints, tokenized corpora, and training runs are intentionally excluded from the package repository.
 

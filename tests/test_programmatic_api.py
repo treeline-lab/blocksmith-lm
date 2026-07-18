@@ -1,5 +1,4 @@
-"""The top-level programmatic train/generate entry points (roadmap: library use
-without the argparse CLI)."""
+"""Tests for train_model / generate_completion without going through the CLI."""
 import numpy as np
 import torch
 

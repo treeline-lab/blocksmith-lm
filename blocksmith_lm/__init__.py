@@ -1,10 +1,8 @@
 """BlocksmithLM: a small, from-scratch decoder-only transformer language model.
 
-This module re-exports the stable, public surface of the package so callers can
-write, e.g. ``from blocksmith_lm import TransformerLM`` instead of reaching into
-internal module paths. The deep module paths (e.g.
-``from blocksmith_lm.transformer_lm import TransformerLM``) remain valid and
-unchanged; these re-exports are purely additive.
+Re-exports the public package surface so callers can write
+``from blocksmith_lm import TransformerLM``. Deep module paths
+(e.g. ``from blocksmith_lm.transformer_lm import TransformerLM``) still work.
 """
 
 import importlib.metadata
@@ -18,6 +16,13 @@ except importlib.metadata.PackageNotFoundError:
 from blocksmith_lm.transformer_lm import TransformerLM
 from blocksmith_lm.looped_transformer_lm import LoopedTransformerLM
 from blocksmith_lm.mlp_lm import MLPLM
+from blocksmith_lm.delta_rule_lm import DeltaRuleLM
+from blocksmith_lm.lstm_lm import LSTMLM
+
+# Delta-rule components (state-dynamics experiments)
+from blocksmith_lm.delta_rule_attention import DeltaRuleAttention, StateHook, delta_rule_scan
+from blocksmith_lm.delta_rule_block import DeltaRuleBlock
+from blocksmith_lm.lstm_lm import LSTMStateHook
 
 # Activation taps
 from blocksmith_lm.activation_taps import TAP_SITES, apply_tap, set_tap
@@ -91,6 +96,14 @@ __all__ = [
     "TransformerLM",
     "LoopedTransformerLM",
     "MLPLM",
+    "DeltaRuleLM",
+    "LSTMLM",
+    # Delta-rule components
+    "DeltaRuleAttention",
+    "DeltaRuleBlock",
+    "StateHook",
+    "LSTMStateHook",
+    "delta_rule_scan",
     # Activation taps
     "TAP_SITES",
     "apply_tap",

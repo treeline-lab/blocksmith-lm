@@ -18,6 +18,8 @@ from blocksmith_lm.learning_rate_scheduler import get_lr_cosine_schedule
 from blocksmith_lm.transformer_lm import TransformerLM
 from blocksmith_lm.looped_transformer_lm import LoopedTransformerLM
 from blocksmith_lm.mlp_lm import MLPLM
+from blocksmith_lm.delta_rule_lm import DeltaRuleLM
+from blocksmith_lm.lstm_lm import LSTMLM
 from blocksmith_lm.adamw import AdamW
 from blocksmith_lm.checkpoint import load_checkpoint, save_checkpoint
 from blocksmith_lm.data_loading import data_loading
@@ -33,8 +35,9 @@ CLI_DESCRIPTION = (
     "Prepare data, train a language model, or generate text from a checkpoint. "
     "Pass one or more mode flags: --build-vocab, --encode, --train, --inference. "
     "Model: --model plain (stacked layers, default), --model looped (one shared "
-    "block applied --loops times), or --model mlp (per-position MLP stack, no "
-    "attention). Tokenizer: default is BPE (trained merges); "
+    "block applied --loops times), --model mlp (per-position MLP stack, no "
+    "attention), --model delta (DeltaNet family), or --model lstm (explicit "
+    "LSTMCell stack). Tokenizer: default is BPE (trained merges); "
     "use --fixed-vocab for a user-supplied vocab with no merging."
 )
 
@@ -72,6 +75,16 @@ examples:
   Smoke test with an MLP model (--heads and --theta are ignored):
     python -m blocksmith_lm.llm --demo --build-vocab --encode --train \\
         --model mlp --layers 2 --max-iters 50
+
+  --- Delta-rule / LSTM (recurrent; --ctx is the training window only) ---
+
+  Smoke test with Gated DeltaNet (--theta and --loops are ignored):
+    python -m blocksmith_lm.llm --demo --build-vocab --encode --train \\
+        --model delta --gate-mode scalar --layers 2 --max-iters 50
+
+  Smoke test with LSTM (--heads, --theta, --d-ff, and --loops are ignored):
+    python -m blocksmith_lm.llm --demo --build-vocab --encode --train \\
+        --model lstm --layers 2 --max-iters 50
 
   --- BPE tokenizer (default): train merges from corpus ---
 
@@ -136,6 +149,13 @@ model notes:
     is ignored. Checkpoints and hyperparameters.json store model_type and num_loops.
   - --model mlp: stacked per-position MLP blocks (no attention); depth set by
     --layers. --loops, --heads, and --theta are ignored.
+  - --model delta: DeltaRuleLM (DeltaNet / Gated DeltaNet / KDA via --gate-mode).
+    Depth by --layers. --ctx is the data/generation window only (no positional
+    encoding). --loops and --theta are ignored. Extra knobs: --gate-mode,
+    --beta-max, --num-householder, --gate-quantization, --short-conv/--no-short-conv.
+  - --model lstm: LSTMLM with explicit LSTMCell stack; depth by --layers.
+    --ctx is the data/generation window only. --loops, --heads, --theta, --d-ff,
+    and delta-only flags are ignored.
   - Older runs without model_type in hyperparameters.json load as plain.
 
 tokenizer notes:
@@ -159,7 +179,7 @@ DEMO_CORPUS = REPO_ROOT / "tests" / "testdata" / "corpus" / "microstories.txt"
 RUNS_DIR_NAME = "runs"
 
 # Training defaults for model, optimizer, and LR schedule in this CLI.
-DEFAULTS: dict[str, int | float] = {
+DEFAULTS: dict[str, int | float | str | bool] = {
     "bpe_size": 10_000,
     "vocab_size": 10_000,
     "context_length": 256,
@@ -169,6 +189,12 @@ DEFAULTS: dict[str, int | float] = {
     "d_model": 512,
     "num_heads": 16,
     "theta": 10_000.0,
+    # DeltaRuleLM-only (ignored by plain / looped / mlp / lstm)
+    "gate_mode": "none",
+    "beta_max": 1.0,
+    "num_householder": 1,
+    "use_short_conv": True,
+    "gate_quantization": "none",
     "batch_size": 32,
     "max_iters": 10_000,
     "lr_max": 3e-4,
@@ -184,6 +210,9 @@ DEFAULTS: dict[str, int | float] = {
     "val_batches": 10,
     "ckpt_every": 1000,
 }
+
+# Architectures accepted by --model / build_language_model / load_model.
+MODEL_TYPES = ("plain", "looped", "mlp", "delta", "lstm")
 
 
 def system_memory_bytes() -> int | None:
@@ -254,8 +283,18 @@ def build_language_model(
     theta: float,
     device: torch.device,
     dtype: torch.dtype | None,
+    gate_mode: str = "none",
+    beta_max: float = 1.0,
+    num_householder: int = 1,
+    use_short_conv: bool = True,
+    gate_quantization: str = "none",
 ) -> torch.nn.Module:
-    """Construct a language model from architecture hyperparameters."""
+    """Construct a language model from architecture hyperparameters.
+
+    ``context_length`` is required by plain / looped / mlp constructors. For
+    ``delta`` and ``lstm`` it is unused by the module itself (order comes from
+    the recurrence) but callers still pass it for data windowing / generation.
+    """
     if model_type == "plain":
         return TransformerLM(
             vocab_size=vocab_size,
@@ -287,6 +326,29 @@ def build_language_model(
             num_layers=num_layers,
             d_model=d_model,
             d_ff=d_ff,
+            device=device,
+            dtype=dtype,
+        )
+    if model_type == "delta":
+        return DeltaRuleLM(
+            vocab_size=vocab_size,
+            num_layers=num_layers,
+            d_model=d_model,
+            num_heads=num_heads,
+            d_ff=d_ff,
+            gate_mode=gate_mode,
+            beta_max=beta_max,
+            num_householder=num_householder,
+            use_short_conv=use_short_conv,
+            gate_quantization=gate_quantization,
+            device=device,
+            dtype=dtype,
+        )
+    if model_type == "lstm":
+        return LSTMLM(
+            vocab_size=vocab_size,
+            num_layers=num_layers,
+            d_model=d_model,
             device=device,
             dtype=dtype,
         )
@@ -576,6 +638,11 @@ def print_train_config(
         ("num_heads", args.num_heads, num_source(args._cli_num_heads)),
         ("d_ff", args.d_ff, _d_ff_config_source(args)),
         ("theta", args.theta, num_source(args._cli_theta)),
+        ("gate_mode", args.gate_mode, num_source(args._cli_gate_mode)),
+        ("beta_max", args.beta_max, num_source(args._cli_beta_max)),
+        ("num_householder", args.num_householder, num_source(args._cli_num_householder)),
+        ("use_short_conv", args.use_short_conv, num_source(args._cli_use_short_conv)),
+        ("gate_quantization", args.gate_quantization, num_source(args._cli_gate_quantization)),
         ("batch_size", args.batch_size, num_source(args._cli_batch_size)),
         ("max_iters", args.max_iters, num_source(args._cli_max_iters)),
         ("lr_max", args.lr_max, num_source(args._cli_lr_max)),
@@ -647,6 +714,15 @@ def record_cli_overrides(args: argparse.Namespace, argv: list[str] | None = None
     args._cli_num_heads = args.num_heads if seen("--heads", "--num-heads") else None
     args._cli_d_ff = args.d_ff if seen("--d-ff") else None
     args._cli_theta = args.theta if seen("--theta") else None
+    args._cli_gate_mode = args.gate_mode if seen("--gate-mode") else None
+    args._cli_beta_max = args.beta_max if seen("--beta-max") else None
+    args._cli_num_householder = args.num_householder if seen("--num-householder") else None
+    args._cli_use_short_conv = (
+        args.use_short_conv if seen("--short-conv", "--no-short-conv") else None
+    )
+    args._cli_gate_quantization = (
+        args.gate_quantization if seen("--gate-quantization") else None
+    )
     args._cli_batch_size = args.batch_size if seen("--batch", "--batch-size") else None
     args._cli_max_iters = args.max_iters if seen("--iters", "--max-iters") else None
     args._cli_lr_max = args.lr_max if seen("--lr-max") else None
@@ -1143,6 +1219,13 @@ def load_model(
         theta=hyperparameters.get("theta", DEFAULTS["theta"]),
         device=resolved_device,
         dtype=resolved_dtype,
+        gate_mode=hyperparameters.get("gate_mode", DEFAULTS["gate_mode"]),
+        beta_max=hyperparameters.get("beta_max", DEFAULTS["beta_max"]),
+        num_householder=hyperparameters.get("num_householder", DEFAULTS["num_householder"]),
+        use_short_conv=hyperparameters.get("use_short_conv", DEFAULTS["use_short_conv"]),
+        gate_quantization=hyperparameters.get(
+            "gate_quantization", DEFAULTS["gate_quantization"]
+        ),
     )
     optimizer = AdamW(
         model.parameters(),
@@ -1365,7 +1448,7 @@ def train_model(
 
 
 def train(args: argparse.Namespace) -> None:
-    """Run the training loop for TransformerLM."""
+    """Run the training loop for the selected --model architecture."""
     run_dir = setup_run_directory(args)
     metrics_path = run_dir / "metrics.json"
     hyperparameters_path = run_dir / "hyperparameters.json"
@@ -1465,6 +1548,11 @@ def train(args: argparse.Namespace) -> None:
         theta=args.theta,
         device=device,
         dtype=dtype,
+        gate_mode=args.gate_mode,
+        beta_max=args.beta_max,
+        num_householder=args.num_householder,
+        use_short_conv=args.use_short_conv,
+        gate_quantization=args.gate_quantization,
     )
     model.train()
 
@@ -1568,7 +1656,10 @@ def parse_args() -> argparse.Namespace:
     modes.add_argument(
         "--train",
         action="store_true",
-        help="Train on --train-data (--model plain, looped, or mlp); writes a run under --runs-dir.",
+        help=(
+            "Train on --train-data (--model plain, looped, mlp, delta, or lstm); "
+            "writes a run under --runs-dir."
+        ),
     )
     modes.add_argument(
         "--inference",
@@ -1740,17 +1831,22 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULTS["context_length"],
         dest="context_length",
-        help="Maximum sequence length (default: %(default)s).",
+        help=(
+            "Training/generation window length (default: %(default)s). "
+            "Also the positional embedding size for plain/looped/mlp; for delta/lstm "
+            "it is only a data window (no positional encoding)."
+        ),
     )
     model.add_argument(
         "--model",
         "--model-type",
         default=DEFAULTS["model_type"],
         dest="model_type",
-        choices=["plain", "looped", "mlp"],
+        choices=list(MODEL_TYPES),
         help=(
-            "Architecture: stacked transformer layers (plain), shared block looped "
-            "(looped), or per-position MLP stack without attention (mlp)."
+            "Architecture: stacked transformer (plain), shared block looped (looped), "
+            "per-position MLP without attention (mlp), DeltaNet family (delta), or "
+            "explicit LSTMCell stack (lstm)."
         ),
     )
     model.add_argument(
@@ -1759,7 +1855,10 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULTS["num_loops"],
         dest="num_loops",
-        help="Loop count for looped model (default: %(default)s). Ignored for plain and mlp.",
+        help=(
+            "Loop count for looped model (default: %(default)s). "
+            "Ignored for plain, mlp, delta, and lstm."
+        ),
     )
     model.add_argument(
         "--layers",
@@ -1767,7 +1866,10 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULTS["num_layers"],
         dest="num_layers",
-        help="Stack depth for plain and mlp models (default: %(default)s). Ignored for looped.",
+        help=(
+            "Stack depth for plain, mlp, delta, and lstm (default: %(default)s). "
+            "Ignored for looped."
+        ),
     )
     model.add_argument("--d-model", type=int, default=DEFAULTS["d_model"])
     model.add_argument(
@@ -1776,19 +1878,68 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULTS["num_heads"],
         dest="num_heads",
-        help="Attention heads for plain and looped models. Ignored for mlp.",
+        help="Attention/delta heads for plain, looped, and delta. Ignored for mlp and lstm.",
     )
     model.add_argument(
         "--d-ff",
         type=int,
         default=None,
-        help="FFN width; default None uses floor((8/3)*d_model) aligned down to a multiple of 64.",
+        help=(
+            "FFN width for plain, looped, mlp, and delta; default None uses "
+            "floor((8/3)*d_model) aligned down to a multiple of 64. Ignored for lstm."
+        ),
     )
     model.add_argument(
         "--theta",
         type=float,
         default=DEFAULTS["theta"],
-        help="RoPE base frequency for plain and looped models. Ignored for mlp.",
+        help="RoPE base frequency for plain and looped models. Ignored for mlp, delta, and lstm.",
+    )
+    model.add_argument(
+        "--gate-mode",
+        default=DEFAULTS["gate_mode"],
+        choices=["none", "scalar", "channel"],
+        help=(
+            "Delta-rule decay gate: none=DeltaNet, scalar=Gated DeltaNet, channel=KDA "
+            "(default: %(default)s). Ignored unless --model delta."
+        ),
+    )
+    model.add_argument(
+        "--beta-max",
+        type=float,
+        default=DEFAULTS["beta_max"],
+        help=(
+            "Delta-rule beta upper bound; 2.0 enables the negative-eigenvalue regime "
+            "(default: %(default)s). Ignored unless --model delta."
+        ),
+    )
+    model.add_argument(
+        "--num-householder",
+        type=int,
+        default=DEFAULTS["num_householder"],
+        help=(
+            "Delta updates per token; >1 is DeltaProduct (default: %(default)s). "
+            "Ignored unless --model delta."
+        ),
+    )
+    model.add_argument(
+        "--short-conv",
+        action=argparse.BooleanOptionalAction,
+        default=DEFAULTS["use_short_conv"],
+        dest="use_short_conv",
+        help=(
+            "Depthwise causal short conv on q/k/v for --model delta "
+            "(default: %(default)s). Ignored unless --model delta."
+        ),
+    )
+    model.add_argument(
+        "--gate-quantization",
+        default=DEFAULTS["gate_quantization"],
+        choices=["none", "bfloat16"],
+        help=(
+            "Round delta-rule gate sigmoids through bf16 so saturated gates are "
+            "reachable in training (default: %(default)s). Ignored unless --model delta."
+        ),
     )
 
     optim = parser.add_argument_group("optimizer and schedule (--train)")
