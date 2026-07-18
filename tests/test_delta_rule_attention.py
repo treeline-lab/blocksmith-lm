@@ -131,3 +131,17 @@ def test_module_forward_shapes_states_and_gradients():
         assert states.shape == (3, 2, 6, 8, 8)
         out.sum().backward()
         assert x.grad is not None and torch.isfinite(x.grad).all()
+
+
+def test_snap_gate_saturates_forward_and_passes_gradient():
+    module = DeltaRuleAttention(d_model=8, num_heads=1, gate_mode="scalar", gate_quantization="snap")
+    raw = torch.tensor([[0.0, 6.0, -6.0, 17.0]], requires_grad=True)
+    gate = module._gate(raw)
+    assert gate[0, 1].item() == 1.0  # sigmoid(6) ~ 0.9975 snaps to exactly 1
+    assert gate[0, 3].item() == 1.0
+    assert gate[0, 0].item() == 0.5
+    assert gate[0, 2].item() < 0.01
+    gate.sum().backward()
+    # Straight-through: the gradient is the sigmoid's, nonzero even where snapped.
+    assert raw.grad[0, 1].item() > 0.0
+    assert raw.grad[0, 0].item() > 0.2

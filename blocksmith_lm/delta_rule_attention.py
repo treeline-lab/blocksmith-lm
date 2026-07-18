@@ -107,7 +107,7 @@ class DeltaRuleAttention(nn.Module):
         super().__init__()
         if gate_mode not in ("none", "scalar", "channel"):
             raise ValueError(f"unknown gate_mode {gate_mode!r}")
-        if gate_quantization not in ("none", "bfloat16"):
+        if gate_quantization not in ("none", "bfloat16", "snap"):
             raise ValueError(f"unknown gate_quantization {gate_quantization!r}")
         if d_model % num_heads != 0:
             raise ValueError("d_model must be divisible by num_heads")
@@ -153,20 +153,29 @@ class DeltaRuleAttention(nn.Module):
             x = conv(x.transpose(1, 2))[:, :, :seq_len].transpose(1, 2)
         return F.silu(x)
 
+    # Snap threshold: sigmoid(5.3) ~ 0.995, the logit region trained gates
+    # actually reach before the loss gradient dies.
+    _SNAP_THRESHOLD = 0.995
+
     def _gate(self, raw: Tensor) -> Tensor:
-        """Sigmoid with optional reduced-precision rounding.
+        """Sigmoid with optional saturation handling.
 
         In fp32 a sigmoid saturates to exactly 1 only near logit 17, which
         gradient descent does not reach once the training lengths are fit; the
         eigenvalue-(-1) constructions (beta = 2) are then only approached and
-        the state decays over long rollouts. Rounding the gate through bf16
-        saturates at logit ~6, the regime trained models actually reach —
-        matching the finite-precision convention the expressivity results
-        assume. The cast is gradient-transparent.
+        the state decays over long rollouts. "bfloat16" rounds the gate
+        through bf16 (saturation near logit 6, the finite-precision
+        convention of the expressivity results). "snap" clamps any gate above
+        0.995 to exactly 1 with a straight-through gradient, so saturation is
+        reachable at the logits trained models do attain. Both are
+        gradient-transparent.
         """
         gate = torch.sigmoid(raw)
         if self.gate_quantization == "bfloat16":
             gate = gate.to(torch.bfloat16).to(raw.dtype)
+        elif self.gate_quantization == "snap":
+            snapped = torch.where(gate > self._SNAP_THRESHOLD, torch.ones_like(gate), gate)
+            gate = gate + (snapped - gate).detach()
         return gate
 
     def forward(
