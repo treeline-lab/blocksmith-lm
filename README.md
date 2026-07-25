@@ -41,7 +41,7 @@ blocksmith_lm
 - Transformer blocks with RMSNorm and SwiGLU
 - BPE tokenizer utilities
 - DFA task machinery: automata with exact per-position ground-truth state, generic builders (ends-with, no-pattern, mod-k counting), and balanced constrained samplers (`dfa.py`, `dfa_sampling.py`). Task catalogs and model vocabularies belong in the paper repositories.
-- Cross-entropy loss and softmax utilities
+- Cross-entropy loss and softmax utilities, with optional `ignore_index` masking for padded, prompt-masked, or partially supervised batches
 - AdamW, learning-rate scheduling, and gradient clipping
 - Checkpoint save/load helpers
 - Data loading and training utilities
