@@ -8,10 +8,7 @@ class RMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass for the RMSNorm module."""
-        
-        # math:
-        # RMSNorm(x) = x * weight / sqrt(1/N * sum(x^2) + eps)
+        # RMSNorm(x) = x * weight / sqrt(mean(x^2) + eps)
         in_dtype = x.dtype
         x = x.to(torch.float32)
         sum_of_squares = torch.sum(x**2, dim=-1, keepdim=True, dtype=torch.float32)

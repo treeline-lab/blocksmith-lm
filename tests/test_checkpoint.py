@@ -37,13 +37,14 @@ def _optimizers_equal(a: dict, b: dict, atol=1e-8, rtol=1e-5) -> bool:
 
 def test_checkpoint_round_trip(tmp_path):
     torch.manual_seed(0)
+    generator = torch.Generator().manual_seed(0)
     model = _TinyNet()
     optimizer = AdamW(model.parameters(), lr=1e-3)
     iteration = 0
     for _ in range(5):
         optimizer.zero_grad()
-        x = torch.randn(8)
-        loss = F.mse_loss(model(x), torch.randn(4))
+        x = torch.randn(8, generator=generator)
+        loss = F.mse_loss(model(x), torch.randn(4, generator=generator))
         loss.backward()
         optimizer.step()
         iteration += 1

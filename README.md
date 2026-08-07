@@ -276,6 +276,68 @@ For recurrent models, use `state_hooks` / `store_states` on `DeltaRuleLM` and
 `LSTMLM` instead of activation taps — those expose the memory tensors the
 recurrence carries forward (see [Recurrent models and state hooks](#recurrent-models-and-state-hooks)).
 
+## DFA task machinery
+
+Formal-language tasks are useful for interpretability work because the ground
+truth is exact: for a deterministic automaton, the state after every prefix is
+computable, so a linear probe measures whether the state is decodable rather
+than how good the annotation was. `blocksmith_lm.dfa` holds the automaton and
+the generic builders; `blocksmith_lm.dfa_sampling` holds the samplers.
+
+`DFA` is a frozen dataclass carrying an explicit transition table. `simulate`
+returns the per-position state, a validity flag that goes to 0 once a reject
+sink is entered, the final state, and the accept/reject label.
+
+```python
+import numpy as np
+from blocksmith_lm import (
+    ends_with_dfa,
+    generate_balanced_dataset,
+    generate_sample,
+    mod_k_dfa,
+    no_pattern_dfa,
+)
+
+vocab = {"0": 0, "1": 1}
+dfa = ends_with_dfa("101", symbol_to_token_id=vocab)
+
+states, valid_so_far, final_state, label = dfa.simulate(list("11010"))
+
+# One string of a chosen length and label, or a balanced dataset.
+rng = np.random.default_rng(0)
+sample = generate_sample(dfa, length=16, target_label="accept", rng=rng)
+dataset = generate_balanced_dataset(dfa, count=2000, length_range=(4, 32), rng=rng)
+```
+
+Three generic builders cover the common shapes. `ends_with_dfa(pattern)` accepts
+strings ending in `pattern`. `no_pattern_dfa(pattern)` accepts strings that never
+contain it, using KMP match states with an absorbing reject sink.
+`mod_k_dfa(k, alphabet=..., count_symbol=...)` accepts when the count of a symbol
+is divisible by `k`; parity is `mod_k_dfa(2, alphabet=("0", "1"), count_symbol="1")`.
+Anything they do not express is built by constructing `DFA` directly.
+
+Balanced sampling is the reason the samplers exist. A uniform random walk over a
+sink language is hopeless — it essentially never rejects `no_10110` at long
+lengths, and essentially never accepts a contains-style language at short ones.
+The samplers steer the walk per step, or plant the trigger outright, so both
+labels stay reachable at every feasible length. When a length and label are
+genuinely incompatible, `generate_sample` raises rather than returning a
+mislabelled string.
+
+Samples are plain dicts and stay unpadded; batching, padding, and model
+vocabularies are the caller's business. `pack_sample` produces the standard
+shape (`tokens`, `states`, `valid_so_far`, `final_state`, `label`, `length`,
+`task`, `symbols`), and `split_train_valid` handles the train/validation split.
+`write_jsonl` and `load_jsonl` cover the on-disk round trip; both live on
+`blocksmith_lm.dfa_sampling` rather than the top-level package.
+
+**Scope.** This package holds only the machinery and the generic builders. Which
+automata a paper trains on, the token vocabulary it uses, and the on-disk layout
+of its generated datasets are experiment decisions and belong in the paper
+repository that owns them. Keeping the split here means several papers can share
+one verified automaton implementation without inheriting each other's task
+catalogs.
+
 ## Programmatic training and inference
 
 Training and generation are also exposed as argparse-free functions, so the library

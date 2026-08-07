@@ -15,18 +15,25 @@ class SGD(optim.Optimizer):
         super().__init__(params, defaults)
 
     def step(self, closure: Optional[Callable] = None):
-        """Step the optimizer."""
-
-        # todo: add momentum and weight decay
         loss = None if closure is None else closure()
         for group in self.param_groups:
             lr = group["lr"]
-            #momentum = group["momentum"]
+            momentum = group["momentum"]
             weight_decay = group["weight_decay"]
             for p in group["params"]:
                 if p.grad is None:
                     continue
-                grad = p.grad # Get the gradient of loss with respect to p.
-                p.data -= lr * (grad + weight_decay * p.data) # Update weight tensor in-place.
-                
+                d_p = p.grad
+                if weight_decay != 0:
+                    d_p = d_p.add(p.data, alpha=weight_decay)
+                if momentum != 0:
+                    state = self.state[p]
+                    if "momentum_buffer" not in state:
+                        buf = state["momentum_buffer"] = d_p.clone().detach()
+                    else:
+                        buf = state["momentum_buffer"]
+                        buf.mul_(momentum).add_(d_p)
+                    d_p = buf
+                p.data.add_(d_p, alpha=-lr)
+
         return loss

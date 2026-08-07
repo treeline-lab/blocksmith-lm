@@ -2,28 +2,13 @@ import numpy
 import pytest
 import torch
 import torch.nn.functional as F
-
 from blocksmith_lm.cross_entropy_loss import cross_entropy_loss
 
 
 def test_cross_entropy_matches_pytorch():
-    logits = torch.tensor(
-        [
-            [
-                [0.1088, 0.1060, 0.6683, 0.5131, 0.0645],
-                [0.4538, 0.6852, 0.2520, 0.3792, 0.2675],
-                [0.4578, 0.3357, 0.6384, 0.0481, 0.5612],
-                [0.9639, 0.8864, 0.1585, 0.3038, 0.0350],
-            ],
-            [
-                [0.3356, 0.9013, 0.7052, 0.8294, 0.8334],
-                [0.6333, 0.4434, 0.1428, 0.5739, 0.3810],
-                [0.9476, 0.5917, 0.7037, 0.2987, 0.6208],
-                [0.8541, 0.1803, 0.2054, 0.4775, 0.8199],
-            ],
-        ]
-    )
-    targets = torch.tensor([[1, 0, 2, 2], [4, 1, 4, 0]])
+    generator = torch.Generator().manual_seed(0)
+    logits = torch.randn(2, 4, 5, generator=generator)
+    targets = torch.randint(0, 5, (2, 4), generator=generator)
     flat_logits = logits.view(-1, logits.size(-1))
     flat_targets = targets.view(-1)
     expected = F.cross_entropy(flat_logits, flat_targets)

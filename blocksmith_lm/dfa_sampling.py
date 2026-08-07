@@ -252,7 +252,7 @@ def split_train_valid(
     val_fraction: float,
     rng: np.random.Generator,
 ) -> tuple[list[dict], list[dict]]:
-    """Hold out a validation subset with the same length distribution as train."""
+    """Hold out a validation subset by uniform random shuffle (not length-stratified)."""
     if not samples:
         return [], []
     order = np.arange(len(samples))

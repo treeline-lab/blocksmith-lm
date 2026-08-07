@@ -6,13 +6,8 @@ from blocksmith_lm.softmax import softmax
 
 
 def test_softmax_matches_pytorch():
-    x = torch.tensor(
-        [
-            [0.4655, 0.8303, 0.9608, 0.9656, 0.6840],
-            [0.2583, 0.2198, 0.9334, 0.2995, 0.1722],
-            [0.1573, 0.6860, 0.1327, 0.7284, 0.6811],
-        ]
-    )
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, generator=generator)
     expected = F.softmax(x, dim=-1)
     numpy.testing.assert_allclose(softmax(x, dim=-1).detach().numpy(), expected.detach().numpy(), atol=1e-5)
     numpy.testing.assert_allclose(
@@ -20,3 +15,17 @@ def test_softmax_matches_pytorch():
         expected.detach().numpy(),
         atol=1e-5,
     )
+
+
+def test_softmax_rows_sum_to_one():
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(4, 7, generator=generator)
+    sums = softmax(x, dim=-1).sum(dim=-1)
+    torch.testing.assert_close(sums, torch.ones_like(sums))
+
+
+def test_softmax_non_default_dim_sums_to_one():
+    generator = torch.Generator().manual_seed(1)
+    x = torch.randn(3, 5, generator=generator)
+    sums = softmax(x, dim=0).sum(dim=0)
+    torch.testing.assert_close(sums, torch.ones_like(sums))

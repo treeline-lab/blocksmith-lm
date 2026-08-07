@@ -39,21 +39,8 @@ class MultiheadSelfAttentionWithRoPE(nn.Module):
         token_positions: Int[Tensor, " ... seq_len"] | None = None,
         attention_mask: Bool[Tensor, " batch seq_len"] | None = None,
     ) -> Float[Tensor, " ... seq_len d_model"]:
-        """Forward pass for the MultiheadSelfAttentionWithRoPE module."""
-        # Shape checkpoint:
-        # in_features:       (batch, seq, d_model)
-        # after q_proj:     (batch, seq, d_model)
-        # after k_proj:     (batch, seq, d_model)
-        # after v_proj:     (batch, seq, d_model)
-        # after output_proj: (batch, seq, d_model)
-        # after head split:  (batch, num_heads, seq, d_k)
-        # after attention:   (batch, num_heads, seq, d_k)
-        # after concat:      (batch, seq, d_model)
-        # after output proj: (batch, seq, d_model)  
-
         final_token_positions = token_positions if token_positions is not None else torch.arange(in_features.shape[-2], device=in_features.device, dtype=torch.int32)
-        
-        # Get the input features to the query, key, and value matrices (batch, seq, d_model)
+
         Q = self.q_proj(in_features)
         K = self.k_proj(in_features)
         V = self.v_proj(in_features)
@@ -91,14 +78,9 @@ class MultiheadSelfAttentionWithRoPE(nn.Module):
         else:
             mask = causal
 
-        O = scaled_dot_product_attention(Q, K, V, mask=mask, tap=self.tap)
-
-        # Rearrange the output features to the sequence length dimension
-        O = rearrange(O, "... num_heads seq_len d_k -> ... seq_len (num_heads d_k)") # after: (batch, seq_len, d_model)
-
-        # Project the output features to the output dimension
-        O = self.output_proj(O) # after: ..., seq_len, d_model)
-
+        O = scaled_dot_product_attention(Q, K, V, mask=mask, tap=self.tap)  # ... num_heads seq_len d_k
+        O = rearrange(O, "... num_heads seq_len d_k -> ... seq_len (num_heads d_k)")  # ... seq_len d_model
+        O = self.output_proj(O)  # ... seq_len d_model
         O = apply_tap(self.tap, "attention_output", O)
 
         return O

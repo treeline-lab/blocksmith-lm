@@ -1,4 +1,4 @@
-"""Shared training metric plots for llm.py, FSM.py, and other trainers."""
+"""Loss, perplexity, and accuracy plots shared by the CLI and external trainers."""
 
 from __future__ import annotations
 

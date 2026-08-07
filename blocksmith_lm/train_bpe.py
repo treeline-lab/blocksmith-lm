@@ -81,6 +81,7 @@ WHY NEIGHBOR PAIR UPDATES?
 import json
 import os
 import time
+import warnings
 from typing import BinaryIO
 import regex
 from collections import defaultdict
@@ -100,66 +101,73 @@ class TokenEntry:
 # GPT-2 pretokenization regex; only applied to text between special tokens.
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 
+def _next_special_token_offset(
+    file: BinaryIO,
+    start: int,
+    file_size: int,
+    special_tokens: list[bytes],
+    window: int = 4096,
+) -> int:
+    """Earliest byte offset >= start where any special token begins, or file_size."""
+    if start >= file_size or not special_tokens:
+        return file_size
+
+    overlap = max(len(token) for token in special_tokens) - 1
+    file.seek(start)
+    prefix = b""
+
+    while True:
+        block = file.read(window)
+        if not block:
+            return file_size
+
+        view = prefix + block
+        view_origin = file.tell() - len(block) - len(prefix)
+
+        hit = file_size
+        for token in special_tokens:
+            at = view.find(token)
+            if at != -1:
+                hit = min(hit, view_origin + at)
+
+        if hit < file_size:
+            return hit
+
+        prefix = view[-overlap:] if overlap else b""
+
+
 def find_chunk_boundaries(
     file: BinaryIO,
     desired_num_chunks: int,
     split_special_tokens: list[bytes],
 ) -> list[int]:
-    """Split a corpus into parallel byte ranges, snapped forward to special tokens.
-
-    # First divides the file into roughly equal-sized segments by byte position.
-    # Each interior boundary is then shifted forward (never backward) until it
-    #lands on the start of a special token (e.g. <|endoftext|>), so no chunk
-    # straddles a token that must stay intact during pretokenization. Boundaries
-    # are read in 4 KB windows from the initial guess until a special token or
-    # EOF is found. Duplicate offsets are removed, so the returned list may contain
-    # fewer than desired_num_chunks + 1 entries if several guesses snap to the
-    # same location.
     """
+    Compute byte offsets that split a file into independently processable chunks.
 
+    Interior boundaries are snapped forward to the start of the nearest special token
+    so no chunk splits inside a special-token byte sequence.
+    """
+    for token in split_special_tokens:
+        assert isinstance(token, bytes), "Must represent special tokens as bytes"
+
+    desired_num_chunks = max(1, desired_num_chunks)
     file.seek(0, os.SEEK_END)
     file_size = file.tell()
     file.seek(0)
-    chunk_size = file_size 
 
-    # Guess for chunk boundary locations every chunk_size bytes
-    # Each chunk starts on previous index, but the last index is the end of the file
-    chunk_boundaries = [i * chunk_size for i in range(desired_num_chunks + 1)]
-    chunk_boundaries[-1] = file_size
+    if file_size == 0:
+        return [0]
 
-    chunk_size = 4096  # 4K page size
+    stride = max(1, file_size // desired_num_chunks)
+    boundaries = [i * stride for i in range(desired_num_chunks + 1)]
+    boundaries[-1] = file_size
 
-    # move boundary forward to next special-token (or EOF).
-    for bi in range(1, len(chunk_boundaries) - 1):
-        start_inx = chunk_boundaries[bi]
-        file.seek(start_inx)
+    for i in range(1, len(boundaries) - 1):
+        boundaries[i] = _next_special_token_offset(
+            file, boundaries[i], file_size, split_special_tokens
+        )
 
-        while True:
-            chunk = file.read(chunk_size)
-
-            # If EOF, this boundary should be at the end of the file
-            if chunk == b"":
-                chunk_boundaries[bi] = file_size
-                break
-
-            break_token_hit = False
-
-            # Any special tokens in this window? if so end loop
-            for token in split_special_tokens:
-                token_inx = chunk.find(token)
-                if token_inx != -1:
-                    chunk_boundaries[bi] = start_inx + token_inx
-                    break_token_hit = True
-                    break
-            
-            if break_token_hit:
-                break
-
-            start_inx += chunk_size
-
-    # Combine boundaries when several guesses snap to the same token offset.
-    # Make sure all boundaries are unique
-    return sorted(set(chunk_boundaries))
+    return sorted(set(boundaries))
 
 
 class ReverseBytes:
@@ -178,7 +186,8 @@ def process_chunk(args):
 
     with open(input_path, "rb") as f:
         f.seek(start)
-        chunk = f.read(end - start).decode("utf-8", errors="ignore")
+        range_length = end - start
+        chunk = f.read(range_length).decode("utf-8", errors="ignore")
 
     # Fast path: if none of the special tokens appear, avoid regex.split entirely.
     if not any(tok in chunk for tok in special_tokens):
@@ -268,6 +277,8 @@ def build_vocab(pretoken_counts: defaultdict[bytes, int], special_tokens: list[s
 
     start_time = time.perf_counter()    
     while True:
+        if len(merge_heap) == 0:
+            break
         freq, left_tiebreak_key, right_tiebreak_key, left_vocab_id, right_vocab_id = heapq.heappop(merge_heap)
 
         # lazy delete: if the frequency of the pair has changed, skip
@@ -342,6 +353,13 @@ def build_vocab(pretoken_counts: defaultdict[bytes, int], special_tokens: list[s
         # vocab_size includes byte tokens, special tokens, and merge-created tokens.
         if len(vocab) >= vocab_size:
             break
+
+    if len(vocab) < vocab_size:
+        warnings.warn(
+            f"BPE finished with vocab size {len(vocab)}, below requested {vocab_size} "
+            f"(ran out of pairs to merge)",
+            stacklevel=2,
+        )
 
     end_time = time.perf_counter()
     print(f"Building merges time: {end_time - start_time} seconds")

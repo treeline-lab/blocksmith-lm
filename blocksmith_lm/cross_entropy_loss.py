@@ -18,20 +18,11 @@ def cross_entropy_loss(
     any run that supervises a subset of positions. The usual sentinel is -100,
     matching torch.nn.functional.cross_entropy. Leaving it unset supervises
     every position, which is the default.
+
+    Both arguments are flattened over batch and sequence before the call --
+    logits (batch, seq, vocab) -> (batch*seq, vocab), targets (batch, seq) ->
+    (batch*seq,) -- and the return is a scalar.
     """
-    # Shape checkpoint:
-    # logits:            (batch, seq_len, vocab_size)
-    # targets:           (batch, seq_len)
-    # after max:         (batch, seq_len, vocab_size)
-    # after gather:      (batch, seq_len, 1)
-    # after squeeze:     (batch, seq_len)
-    # after log:         (batch, seq_len)
-    #ℓ𝑖 = − log (softmax(𝑜𝑖)[𝑥𝑖+1]) for 0 ≤ 𝑖 < 𝑁 − 1, and ℓ𝑖 = 0 for 𝑖 = 𝑁 − 1.
-    #so log (softmax(x)) = log(exp(x)) - log(sum(exp(x))) = x - log(sum(exp(x)))
-    #so log (softmax(x)[i]) = x[i] - log(sum(exp(x)))
-    #loss per position = −x[target] + log(Σ exp(x))
-    
-    # F.cross_entropy expects (N, C) logits and (N,) class indices.
     flat_targets = targets.reshape(-1)
     if ignore_index is None:
         return F.cross_entropy(logits.reshape(-1, logits.size(-1)), flat_targets)
@@ -45,13 +36,3 @@ def cross_entropy_loss(
         flat_targets,
         ignore_index=ignore_index,
     )
-
-    # original implementation to compute the cross-entropy loss -- for learning purposes
-    # normalized_logits = logits - logits.max(dim=-1, keepdim=True)[0] # (batch, seq_len, vocab_size) -> (batch, seq_len, vocab_size)
-
-    # targets_array = - torch.gather(normalized_logits, dim=-1, index=targets.unsqueeze(-1)).squeeze(-1) # (batch, seq_len, vocab_size) -> (batch, seq_len, 1) -> (batch, seq_len)
-
-    # loss = targets_array + torch.log(torch.exp(normalized_logits).sum(dim=-1))
-
-    # mean_loss = loss.mean() # (batch, seq_len) -> (batch) -> average loss over all examples in the batch
-    # return mean_loss

@@ -98,8 +98,7 @@ def test_transition_eigenvalues_stay_in_unit_disc_for_wide_beta():
 
 def test_state_hook_transplant_determines_suffix_behavior():
     # After overwriting S at position p, outputs beyond p must depend only on
-    # the suffix inputs, not the prefix. This is the mechanics behind the
-    # causal-substitution experiments.
+    # the suffix inputs, not the prefix.
     gate_mode = "channel"
     q1, k1, v1, beta1, alpha1 = _random_inputs(gate_mode)
     generator = torch.Generator().manual_seed(11)

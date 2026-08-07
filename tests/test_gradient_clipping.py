@@ -5,7 +5,8 @@ from blocksmith_lm.gradient_clipping import gradient_clipping
 
 
 def test_gradient_clipping_matches_pytorch():
-    tensors = [torch.randn((5, 5)) for _ in range(6)]
+    generator = torch.Generator().manual_seed(0)
+    tensors = [torch.randn((5, 5), generator=generator) for _ in range(6)]
     max_norm = 1e-2
 
     ours = tuple(torch.nn.Parameter(t.clone()) for t in tensors)

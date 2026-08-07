@@ -12,9 +12,6 @@ class Linear(nn.Module):
         torch.nn.init.trunc_normal_(self.weight, mean=0.0, std=sigma, a=-3.0*sigma, b=3.0*sigma)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass for the Linear module."""
-        # Shape checkpoint:
-        # x:                (batch, seq, d_in)
-        # after einsum:     (batch, seq, d_out)
+        # (... d_in) against weight (d_out, d_in) -> (... d_out); leading dims pass through.
         return einsum(x, self.weight, "... d_in, d_out d_in -> ... d_out")
 

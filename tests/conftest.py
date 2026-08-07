@@ -59,27 +59,37 @@ def theta():
 
 @pytest.fixture
 def in_features(batch_size, seq_len, d_model):
-    return torch.randn(batch_size, seq_len, d_model)
+    return torch.randn(
+        batch_size, seq_len, d_model, generator=torch.Generator().manual_seed(0)
+    )
 
 
 @pytest.fixture
 def token_ids(batch_size, seq_len, vocab_size):
-    return torch.randint(0, vocab_size, (batch_size, seq_len))
+    return torch.randint(
+        0, vocab_size, (batch_size, seq_len), generator=torch.Generator().manual_seed(1)
+    )
 
 
 @pytest.fixture
 def q(batch_size, seq_len, d_model):
-    return torch.randn(batch_size, seq_len, d_model)
+    return torch.randn(
+        batch_size, seq_len, d_model, generator=torch.Generator().manual_seed(2)
+    )
 
 
 @pytest.fixture
 def k(batch_size, seq_len, d_model):
-    return torch.randn(batch_size, seq_len, d_model)
+    return torch.randn(
+        batch_size, seq_len, d_model, generator=torch.Generator().manual_seed(3)
+    )
 
 
 @pytest.fixture
 def v(batch_size, seq_len, d_model):
-    return torch.randn(batch_size, seq_len, d_model)
+    return torch.randn(
+        batch_size, seq_len, d_model, generator=torch.Generator().manual_seed(4)
+    )
 
 
 @pytest.fixture

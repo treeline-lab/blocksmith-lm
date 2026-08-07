@@ -4,12 +4,13 @@ import re
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO, Callable, NamedTuple
+from typing import Callable, NamedTuple
 
 from blocksmith_lm.train_bpe import (
     build_fixed_vocab,
     load_fixed_vocab_json,
     train_bpe,
+    find_chunk_boundaries,
 )
 from blocksmith_lm.tokenizer import Tokenizer
 from blocksmith_lm.cross_entropy_loss import cross_entropy_loss
@@ -236,7 +237,7 @@ def load_tokens_auto(
         raise FileNotFoundError(
             f"Token file not found: {path}\n"
             f"(cwd={Path.cwd()}, repo root={REPO_ROOT})\n"
-            "Encode your corpus first, e.g. python -m llm --encode -i <corpus.txt>"
+            "Encode your corpus first, e.g. python -m blocksmith_lm.llm --encode -i <corpus.txt>"
         )
 
     file_size = os.path.getsize(path)
@@ -932,58 +933,6 @@ def build_token_encoding(
             for chunk_ids in executor.map(encode_chunk, jobs):
                 chunk_ids.tofile(encoding_file)
     print(f"Saved token encoding: {tokens_encoding_filename}")
-
-
-def find_chunk_boundaries(
-    file: BinaryIO,
-    desired_num_chunks: int,
-    split_special_tokens: list[bytes],
-) -> list[int]:
-    """
-    Compute byte offsets that split a file into independently processable chunks.
-
-    Interior boundaries are snapped forward to the start of the nearest special token
-    so no chunk splits inside a special-token byte sequence.
-    """
-    for token in split_special_tokens:
-        assert isinstance(token, bytes), "Must represent special tokens as bytes"
-
-    desired_num_chunks = max(1, desired_num_chunks)
-    file.seek(0, os.SEEK_END)
-    file_size = file.tell()
-    file.seek(0)
-
-    if file_size == 0:
-        return [0]
-
-    chunk_size = max(1, file_size // desired_num_chunks)
-    chunk_boundaries = [i * chunk_size for i in range(desired_num_chunks + 1)]
-    chunk_boundaries[-1] = file_size
-
-    mini_chunk_size = 4096
-    for bi in range(1, len(chunk_boundaries) - 1):
-        initial_position = min(chunk_boundaries[bi], file_size)
-        file.seek(initial_position)
-
-        while True:
-            mini_chunk = file.read(mini_chunk_size)
-            if mini_chunk == b"":
-                chunk_boundaries[bi] = file_size
-                break
-
-            found_boundary = False
-            for token in split_special_tokens:
-                found_at = mini_chunk.find(token)
-                if found_at != -1:
-                    chunk_boundaries[bi] = initial_position + found_at
-                    found_boundary = True
-                    break
-
-            if found_boundary:
-                break
-            initial_position += mini_chunk_size
-
-    return sorted(set(chunk_boundaries))
 
 
 def load_training_api():
