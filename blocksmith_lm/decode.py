@@ -14,5 +14,3 @@ def decode_tokens(
     with torch.inference_mode():
         logits = transformer(tokens_tensor)
         return int(logits[0, -1].argmax().item())
-
-    

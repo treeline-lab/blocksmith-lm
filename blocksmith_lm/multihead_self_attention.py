@@ -31,7 +31,7 @@ class MultiheadSelfAttention(nn.Module):
         K = rearrange(K, "... seq_len (num_heads d_k) -> ... num_heads seq_len d_k", num_heads=self.num_heads)
         V = rearrange(V, "... seq_len (num_heads d_k) -> ... num_heads seq_len d_k", num_heads=self.num_heads)
 
-        # do masking so we consider only future positions and not past ones
+        # causal mask: each position may attend to itself and earlier positions only
         mask = torch.tril(torch.ones(Q.shape[-2], Q.shape[-2], device=Q.device, dtype=Q.dtype), diagonal=0)
         mask = mask.bool()
 

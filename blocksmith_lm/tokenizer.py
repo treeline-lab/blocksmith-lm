@@ -49,7 +49,7 @@ KEY DATA STRUCTURES:
 
 import regex
 from typing import Iterable, Iterator
-from blocksmith_lm.train_bpe import build_fixed_vocab, load_vocab_merges_payload
+from blocksmith_lm.train_bpe import GPT2_PRETOKEN_PAT, build_fixed_vocab, load_vocab_merges_payload
 import pickle
 
 
@@ -66,8 +66,7 @@ class Tokenizer:
         fixed_vocab_tokens: list[str] | None = None,
         fixed_vocab_map: dict[str, int] | None = None,
     ):
-        # GPT-2 pretokenization regex; applied only to text between special tokens.
-        self.PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+        self.PAT = GPT2_PRETOKEN_PAT  # GPT-2 pretokenization regex, shared with train_bpe.py
         self.mode = mode
         self.vocab : dict[int, bytes] = vocab
         self.merges : list[tuple[bytes, bytes]] = merges
@@ -217,7 +216,7 @@ class Tokenizer:
             for i in range(256)
         }
 
-        for i, (left, right) in enumerate[tuple[bytes, bytes]](merges):
+        for i, (left, right) in enumerate(merges):
             merged_token = left + right
             mergeable_ranks[merged_token] = 256 + i
 

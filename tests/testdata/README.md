@@ -6,7 +6,7 @@ Small, committed inputs for unit tests and smoke tests. Full training corpora be
 
 | File | Description |
 |---|---|
-| `microstories.txt` | Four TinyStories-style excerpts (~4.5 KB), delimited by `<\|endoftext\|>`. Sliced from the public TinyStories validation split for realistic BPE/training smoke tests. |
+| `microstories.txt` | Four TinyStories-style excerpts (~4.5 KB), delimited by `<\|endoftext\|>`. Sliced from the public TinyStories validation split (CDLA-Sharing-1.0) for realistic BPE/training smoke tests. |
 | `ascii.txt` | Short ASCII sample for tokenizer round-trip tests. |
 | `unicode.txt` | Mixed Unicode sample (accents, CJK, emoji). |
 | `special_tokens.txt` | Edge cases around the `<\|endoftext\|>` special token. |

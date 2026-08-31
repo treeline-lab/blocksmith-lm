@@ -21,6 +21,7 @@ def test_train_bpe_matches_golden():
     assert set(vocab.values()) == set(expected_vocab.values())
 
 
+@pytest.mark.slow
 def test_train_bpe_speed():
     start = time.time()
     train_bpe(

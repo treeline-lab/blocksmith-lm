@@ -98,8 +98,10 @@ class TokenEntry:
         self.count = count
 
 
-# GPT-2 pretokenization regex; only applied to text between special tokens.
-PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+# GPT-2's pretokenization regex (from OpenAI's GPT-2 encoder, MIT); only
+# applied to text between special tokens. tokenizer.py uses the same pattern.
+GPT2_PRETOKEN_PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+PAT = GPT2_PRETOKEN_PAT
 
 def _next_special_token_offset(
     file: BinaryIO,
@@ -136,7 +138,7 @@ def _next_special_token_offset(
         prefix = view[-overlap:] if overlap else b""
 
 
-def find_chunk_boundaries(
+def chunk_boundaries(
     file: BinaryIO,
     desired_num_chunks: int,
     split_special_tokens: list[bytes],
@@ -148,7 +150,7 @@ def find_chunk_boundaries(
     so no chunk splits inside a special-token byte sequence.
     """
     for token in split_special_tokens:
-        assert isinstance(token, bytes), "Must represent special tokens as bytes"
+        assert isinstance(token, bytes), "special tokens are byte sequences here"
 
     desired_num_chunks = max(1, desired_num_chunks)
     file.seek(0, os.SEEK_END)
@@ -212,16 +214,17 @@ def pre_tokenize_chunk(chunk: str, pre_token_counts: dict[bytes, int]) -> dict[b
     return pre_token_counts
 
 
-def chunk_file(input_path: str, special_tokens: list[str], num_processes: int) -> defaultdict[bytes, int]:
+def chunk_file(input_path: str, special_tokens: list[str], num_processes: int, *, verbose: bool = False) -> defaultdict[bytes, int]:
     """Parallel pretoken pass: split corpus, count pretokens per chunk, merge maps."""
     
     special_tokens_bytes = [token.encode("utf-8") for token in special_tokens]
     with open(input_path, "rb") as f:
         pretoken_counts: defaultdict[bytes, int] = defaultdict (int)
         start_time = time.perf_counter()
-        boundaries = find_chunk_boundaries(f, num_processes, special_tokens_bytes)
+        boundaries = chunk_boundaries(f, num_processes, special_tokens_bytes)
         end_time = time.perf_counter()
-        print(f"Finding chunk boundaries time: {end_time - start_time} seconds")
+        if verbose:
+            print(f"Finding chunk boundaries time: {end_time - start_time} seconds")
 
         # Each job is independent; workers reopen the file and read [start, end).
         start_time = time.perf_counter()
@@ -237,12 +240,13 @@ def chunk_file(input_path: str, special_tokens: list[str], num_processes: int) -
                 pretoken_counts[token] += count
 
         end_time = time.perf_counter()
-        print(f"Processing chunks time: {end_time - start_time} seconds")
+        if verbose:
+            print(f"Processing chunks time: {end_time - start_time} seconds")
 
         return pretoken_counts
 
 
-def build_vocab(pretoken_counts: defaultdict[bytes, int], special_tokens: list[str], vocab_size: int) -> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
+def build_vocab(pretoken_counts: defaultdict[bytes, int], special_tokens: list[str], vocab_size: int, *, verbose: bool = False) -> tuple[dict[int, bytes], list[tuple[bytes, bytes]]]:
     """BPE merge loop: pretoken counts -> (vocab id->bytes, ordered merge list)."""
     vocab: dict[int, bytes] = {x: bytes([x]) for x in range(256)}
     merges: list[tuple[bytes, bytes]] = []
@@ -269,7 +273,8 @@ def build_vocab(pretoken_counts: defaultdict[bytes, int], special_tokens: list[s
             count_pairs[(t.vocab_id[i], t.vocab_id[i+1])] -= t.count
             pair_to_tokens[(t.vocab_id[i], t.vocab_id[i+1])].add(token_inx)
     end_time = time.perf_counter()
-    print(f"Counting pairs time: {end_time - start_time} seconds")
+    if verbose:
+        print(f"Counting pairs time: {end_time - start_time} seconds")
 
     # Tie-break merges by lexicographically larger merged bytes (via ReverseBytes).
     merge_heap = [(count, ReverseBytes(vocab[i]), ReverseBytes(vocab[j]), i, j) for (i, j), count in count_pairs.items()]
@@ -362,7 +367,8 @@ def build_vocab(pretoken_counts: defaultdict[bytes, int], special_tokens: list[s
         )
 
     end_time = time.perf_counter()
-    print(f"Building merges time: {end_time - start_time} seconds")
+    if verbose:
+        print(f"Building merges time: {end_time - start_time} seconds")
     return vocab, merges
 
 def train_bpe(
@@ -371,23 +377,27 @@ def train_bpe(
     special_tokens: list[str],
     *,
     num_processes: int = 4,
+    verbose: bool = False,
 ) -> tuple[dict[bytes, int], list[tuple[bytes, bytes]]]:
     """End-to-end BPE training on a corpus file."""
 
     # Start timing the entire pipeline.
     beginning_time = time.perf_counter()
     # Parallel pretokenization; num_processes controls both chunk count and pool size.
-    pretoken_counts = chunk_file(input_path, special_tokens, num_processes)
+    pretoken_counts = chunk_file(input_path, special_tokens, num_processes, verbose=verbose)
     end_time = time.perf_counter()
-    print(f"Chunking time: {end_time - beginning_time} seconds")
+    if verbose:
+        print(f"Chunking time: {end_time - beginning_time} seconds")
 
     start_time = time.perf_counter()
-    vocab, merges = build_vocab(pretoken_counts, special_tokens, vocab_size)
+    vocab, merges = build_vocab(pretoken_counts, special_tokens, vocab_size, verbose=verbose)
     end_time = time.perf_counter()
-    print(f"Building vocab time: {end_time - start_time} seconds")
+    if verbose:
+        print(f"Building vocab time: {end_time - start_time} seconds")
 
     total_time = time.perf_counter() - beginning_time
-    print(f"Total time: {total_time} seconds")
+    if verbose:
+        print(f"Total time: {total_time} seconds")
 
     return vocab, merges
 

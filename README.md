@@ -2,11 +2,13 @@
 
 BlocksmithLM is a small, from-scratch language-model implementation in PyTorch, centered on a decoder-only transformer and related research architectures.
 
-It is intended as a readable research and experimentation codebase: the main model components are implemented directly, including embeddings, attention (RoPE / ALiBi), transformer and looped / MLP layouts, delta-rule and LSTM recurrences with per-step state hooks, activation taps, normalization, optimization utilities, checkpointing, tokenization, DFA task machinery, and a basic training/inference CLI.
+It is intended as a readable research and experimentation codebase: the main model components are implemented directly, including embeddings, attention (RoPE / ALiBi), transformer and looped / MLP layouts, delta-rule and LSTM recurrences with per-step state hooks, activation taps, normalization, optimization utilities, checkpointing, tokenization, and a basic training/inference CLI.
+
+It also ships DFA task machinery: deterministic automata whose state after every prefix is exactly computable, with constrained samplers that keep both labels reachable at any length. Formal-language tasks give a probe an exact target to decode, which is why they sit alongside the models here rather than in any one experiment. See [DFA task machinery](#dfa-task-machinery).
 
 ## Status
 
-The core transformer implementation is stable and used by several research paper experiments. Additional tests, documentation, and CLI polish are ongoing.
+The core transformer implementation is stable and used by several research experiments. Additional tests, documentation, and CLI polish are ongoing.
 
 ## Package
 
@@ -122,12 +124,12 @@ The constant `DEFAULT_INPUT` in `blocksmith_lm.llm` remains the conventional Tin
 
 The training CLI supports five layouts via `--model`:
 
-| `--model`         | Class                 | Depth flag | Notes                                                                                                      |
-| ----------------- | --------------------- | ---------- | ---------------------------------------------------------------------------------------------------------- |
-| `plain` (default) | `TransformerLM`       | `--layers` | Stacked blocks, each with its own weights                                                                  |
-| `looped`          | `LoopedTransformerLM` | `--loops`  | One shared `TransformerBlock` applied repeatedly                                                           |
-| `mlp`             | `MLPLM`               | `--layers` | Stacked per-position MLP blocks, no attention; `--heads`, `--theta`, and `--loops` are ignored             |
-| `delta`           | `DeltaRuleLM`         | `--layers` | DeltaNet family; `--ctx` is a data window only; `--loops` and `--theta` are ignored                        |
+| `--model`         | Class                 | Depth flag | Notes                                                                                                       |
+| ----------------- | --------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| `plain` (default) | `TransformerLM`       | `--layers` | Stacked blocks, each with its own weights                                                                   |
+| `looped`          | `LoopedTransformerLM` | `--loops`  | One shared `TransformerBlock` applied repeatedly                                                            |
+| `mlp`             | `MLPLM`               | `--layers` | Stacked per-position MLP blocks, no attention; `--heads`, `--theta`, and `--loops` are ignored              |
+| `delta`           | `DeltaRuleLM`         | `--layers` | DeltaNet family; `--ctx` is a data window only; `--loops` and `--theta` are ignored                         |
 | `lstm`            | `LSTMLM`              | `--layers` | Explicit `LSTMCell` stack; `--ctx` is a data window only; `--loops`, `--heads`, `--theta`, `--d-ff` ignored |
 
 Examples:
@@ -166,13 +168,13 @@ Full CLI examples: `uv run python -m blocksmith_lm.llm --help`
 
 `DeltaRuleAttention` gate modes (`--gate-mode` / `gate_mode=`):
 
-| `gate_mode` | Architecture   | Notes                                              |
-| ----------- | -------------- | -------------------------------------------------- |
-| `"none"`    | DeltaNet       | No decay gate                                      |
-| `"scalar"`  | Gated DeltaNet | Per-head scalar decay                              |
-| `"channel"` | KDA            | Per-key-channel decay                              |
+| `gate_mode` | Architecture   | Notes                 |
+| ----------- | -------------- | --------------------- |
+| `"none"`    | DeltaNet       | No decay gate         |
+| `"scalar"`  | Gated DeltaNet | Per-head scalar decay |
+| `"channel"` | KDA            | Per-key-channel decay |
 
-Additional knobs: `--beta-max 2.0` for the negative-eigenvalue regime, `--num-householder >1` for DeltaProduct, `--gate-quantization bfloat16` so saturated gates are reachable in training, and `--no-short-conv` to disable the depthwise causal short conv. There is no positional encoding — order comes from the recurrence. Sequences are assumed unpadded (bucket by length upstream when not using the CLI windowed loader).
+Additional knobs: `--beta-max 2.0` for the negative-eigenvalue regime, `--num-householder >1` for DeltaProduct, `--gate-quantization bfloat16` so saturated gates are reachable in training, and `--no-short-conv` to disable the depthwise causal short conv. There is no positional encoding. Order comes from the recurrence. Sequences are assumed unpadded (bucket by length upstream when not using the CLI windowed loader).
 
 ```python
 import torch
@@ -206,9 +208,9 @@ from blocksmith_lm import (
 )
 ```
 
-For a runnable end-to-end example that drives the library directly (no CLI) —
-train a tiny tokenizer and model on the committed sample corpus, checkpoint, and
-generate — see `examples/minimal_train.py`:
+See `examples/minimal_train.py` for a runnable end-to-end example that drives the
+library directly, with no CLI: it trains a tiny tokenizer and model on the
+committed sample corpus, checkpoints, and generates.
 
 ```sh
 uv run python examples/minimal_train.py
@@ -229,9 +231,9 @@ from blocksmith_lm.adamw import AdamW
 ## Activation taps
 
 Research code often needs to read or modify tensors that live inside the
-forward pass — attention logits, softmax weights, post-RoPE queries — which
-standard PyTorch forward hooks cannot reach because they only see module
-inputs and outputs. The tap mechanism places named sites directly on those
+forward pass, such as attention logits, softmax weights, and post-RoPE queries.
+Standard PyTorch forward hooks cannot reach them, because a hook only sees a
+module's inputs and outputs. The tap mechanism places named sites directly on those
 tensors.
 
 A tap is a callable `(site_name, tensor) -> tensor | None`. Returning a tensor
@@ -273,15 +275,47 @@ plus `TransformerBlock`; the non-RoPE attention module only fires the shared
 `scaled_dot_product_attention` directly.
 
 For recurrent models, use `state_hooks` / `store_states` on `DeltaRuleLM` and
-`LSTMLM` instead of activation taps — those expose the memory tensors the
+`LSTMLM` instead of activation taps. Those expose the memory tensors the
 recurrence carries forward (see [Recurrent models and state hooks](#recurrent-models-and-state-hooks)).
+
+## Programmatic training and inference
+
+Training and generation are also exposed as argparse-free functions, so the library
+can be driven directly from Python (the same core logic used by the `--train` CLI):
+
+```python
+import numpy as np, torch
+from blocksmith_lm import build_language_model, train_model, generate_completion
+
+model = build_language_model(
+    "plain", vocab_size=vocab_size, context_length=128, num_layers=4, num_loops=1,
+    d_model=256, num_heads=8, d_ff=1024, theta=10000.0,
+    device=torch.device("cpu"), dtype=None,
+)
+
+# tokens: a flat 1-D numpy array of token ids
+train_model(
+    model, tokens, max_iters=1000, batch_size=32, context_length=128,
+    lr_max=3e-3, warmup_iters=100, grad_clip=1.0,
+    on_log=lambda it, loss, acc, lr: print(it, loss),
+)
+
+text = generate_completion(
+    model, tokenizer, "Once upon a time",
+    max_new_tokens=64, context_length=128, device=torch.device("cpu"),
+)
+```
+
+`train_model` runs the same optimization loop as the CLI; file side effects (metrics,
+checkpoints) are delegated to optional `on_log` / `on_checkpoint` callbacks. To reload
+a trained run from disk for generation, use `load_model` / `LoadedModel`.
 
 ## DFA task machinery
 
 Formal-language tasks are useful for interpretability work because the ground
-truth is exact: for a deterministic automaton, the state after every prefix is
-computable, so a linear probe measures whether the state is decodable rather
-than how good the annotation was. `blocksmith_lm.dfa` holds the automaton and
+truth is exact. DFA state after every prefix is computable, so a linear probe
+measures whether the state is decodable rather than how good the annotation was.
+`blocksmith_lm.dfa` holds the automaton and
 the generic builders; `blocksmith_lm.dfa_sampling` holds the samplers.
 
 `DFA` is a frozen dataclass carrying an explicit transition table. `simulate`
@@ -317,58 +351,25 @@ is divisible by `k`; parity is `mod_k_dfa(2, alphabet=("0", "1"), count_symbol="
 Anything they do not express is built by constructing `DFA` directly.
 
 Balanced sampling is the reason the samplers exist. A uniform random walk over a
-sink language is hopeless — it essentially never rejects `no_10110` at long
+sink language is hopeless. It essentially never rejects `no_10110` at long
 lengths, and essentially never accepts a contains-style language at short ones.
 The samplers steer the walk per step, or plant the trigger outright, so both
 labels stay reachable at every feasible length. When a length and label are
-genuinely incompatible, `generate_sample` raises rather than returning a
-mislabelled string.
+genuinely incompatible, `generate_sample` raises an exception rather than
+returning a mislabelled string.
 
 Samples are plain dicts and stay unpadded; batching, padding, and model
-vocabularies are the caller's business. `pack_sample` produces the standard
+vocabularies are up to the caller. `pack_sample` produces the standard
 shape (`tokens`, `states`, `valid_so_far`, `final_state`, `label`, `length`,
 `task`, `symbols`), and `split_train_valid` handles the train/validation split.
 `write_jsonl` and `load_jsonl` cover the on-disk round trip; both live on
 `blocksmith_lm.dfa_sampling` rather than the top-level package.
 
-**Scope.** This package holds only the machinery and the generic builders. Which
-automata a paper trains on, the token vocabulary it uses, and the on-disk layout
-of its generated datasets are experiment decisions and belong in the paper
-repository that owns them. Keeping the split here means several papers can share
-one verified automaton implementation without inheriting each other's task
-catalogs.
-
-## Programmatic training and inference
-
-Training and generation are also exposed as argparse-free functions, so the library
-can be driven directly from Python (the same core logic used by the `--train` CLI):
-
-```python
-import numpy as np, torch
-from blocksmith_lm import build_language_model, train_model, generate_completion
-
-model = build_language_model(
-    "plain", vocab_size=vocab_size, context_length=128, num_layers=4, num_loops=1,
-    d_model=256, num_heads=8, d_ff=1024, theta=10000.0,
-    device=torch.device("cpu"), dtype=None,
-)
-
-# tokens: a flat 1-D numpy array of token ids
-train_model(
-    model, tokens, max_iters=1000, batch_size=32, context_length=128,
-    lr_max=3e-3, warmup_iters=100, grad_clip=1.0,
-    on_log=lambda it, loss, acc, lr: print(it, loss),
-)
-
-text = generate_completion(
-    model, tokenizer, "Once upon a time",
-    max_new_tokens=64, context_length=128, device=torch.device("cpu"),
-)
-```
-
-`train_model` runs the same optimization loop as the CLI; file side effects (metrics,
-checkpoints) are delegated to optional `on_log` / `on_checkpoint` callbacks. To reload
-a trained run from disk for generation, use `load_model` / `LoadedModel`.
+**Scope.** This package holds only the machinery and the generic builders. Your
+research project owns the experiment decisions: which automata to train on, which
+token vocabulary to use, and how generated datasets are laid out on disk. That
+split lets several projects share one verified automaton implementation without
+inheriting each other's task catalogs.
 
 ## Repository Layout
 
@@ -385,7 +386,7 @@ blocksmith-lm/
   README.md
 ```
 
-`blocksmith_lm/` is the only importable package directory. It should contain reusable model, tokenizer, optimization, checkpointing, and training code.
+`blocksmith_lm/` is the only importable package directory. It should contain reusable models, tokenizers, optimizations, checkpointing, and training code.
 
 `tests/` is used for package tests.
 
@@ -397,10 +398,11 @@ blocksmith-lm/
 
 ## Repository Scope
 
-BlocksmithLM is the general-purpose language-model package. Any project-specific experiments, paper code, generated datasets, checkpoints, and run artifacts should live in separate repositories or ignored local directories.
+BlocksmithLM is the general-purpose language-model package. Any project-specific experiments, research code, generated datasets, checkpoints, and run artifacts should live in separate repositories or ignored local directories.
 
 Large artifacts such as model checkpoints, tokenized corpora, and training runs are intentionally excluded from the package repository.
 
-## Roadmap
+## License
 
-- Expand the example suite beyond the minimal training script
+BlocksmithLM is licensed under the MIT License. See [LICENSE](LICENSE) for the
+complete terms.

@@ -10,7 +10,7 @@ from blocksmith_lm.train_bpe import (
     build_fixed_vocab,
     load_fixed_vocab_json,
     train_bpe,
-    find_chunk_boundaries,
+    chunk_boundaries,
 )
 from blocksmith_lm.tokenizer import Tokenizer
 from blocksmith_lm.cross_entropy_loss import cross_entropy_loss
@@ -920,7 +920,7 @@ def build_token_encoding(
     special_tokens_bytes = [token.encode("utf-8") for token in special_tokens]
 
     with open(input_file, "rb") as f:
-        boundaries = find_chunk_boundaries(f, num_processes, special_tokens_bytes)
+        boundaries = chunk_boundaries(f, num_processes, special_tokens_bytes)
 
     jobs = [
         (input_file, start, end, vocab_filename, special_tokens)
