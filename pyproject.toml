@@ -1,6 +1,6 @@
 [project]
 name = "blocksmith-lm"
-version = "0.8.0"
+version = "0.9.0"
 description = "From-scratch PyTorch language models -- transformer, looped, MLP, delta-rule, LSTM -- with activation taps and DFA task machinery for interpretability experiments."
 readme = "README.md"
 license = "MIT"

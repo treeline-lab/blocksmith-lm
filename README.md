@@ -42,7 +42,8 @@ blocksmith_lm
 - Per-step state hooks on recurrent models (`StateHook` / `LSTMStateHook`) for probing or overwriting memory mid-sequence
 - Transformer blocks with RMSNorm and SwiGLU
 - BPE tokenizer utilities
-- DFA task machinery: automata with exact per-position ground-truth state, generic builders (ends-with, no-pattern, mod-k counting), and balanced constrained samplers (`dfa.py`, `dfa_sampling.py`). Task catalogs and model vocabularies belong in the paper repositories.
+- DFA task machinery: automata with exact per-position ground-truth state, generic builders (ends-with, no-pattern, mod-k counting), and balanced constrained samplers (`dfa.py`, `dfa_sampling.py`)
+- A reference suite of 21 regular-language tasks with a shared vocabulary, and dataset generation and loading for it or for any other automaton (`dfa_suite.py`, `dfa_dataset.py`, `task_manifest.py`)
 - Cross-entropy loss and softmax utilities, with optional `ignore_index` masking for padded, prompt-masked, or partially supervised batches
 - AdamW, learning-rate scheduling, and gradient clipping
 - Checkpoint save/load helpers
@@ -365,11 +366,67 @@ shape (`tokens`, `states`, `valid_so_far`, `final_state`, `label`, `length`,
 `write_jsonl` and `load_jsonl` cover the on-disk round trip; both live on
 `blocksmith_lm.dfa_sampling` rather than the top-level package.
 
-**Scope.** This package holds only the machinery and the generic builders. Your
-research project owns the experiment decisions: which automata to train on, which
-token vocabulary to use, and how generated datasets are laid out on disk. That
-split lets several projects share one verified automaton implementation without
-inheriting each other's task catalogs.
+### Reference task suite
+
+`blocksmith_lm.dfa_suite` is a catalogue of 21 automata over one nine-token
+vocabulary (`FSM_VOCAB`: `0 1 a b ? ACCEPT REJECT <PAD> <EOS>`). A model reads
+the string followed by `?` and predicts `ACCEPT` or `REJECT`.
+
+| Family | Tasks | Accepts |
+|---|---|---|
+| Suffix | `ends_with_1`, `_10`, `_101`, `_1010`, `_1000`, `_1011`, `_10101`, `_10010`, `_100010`, `_1000010` | strings ending in the pattern |
+| Reject sink | `no_two_consecutive_ones`, `no_three_zeros`, `no_10110`, `no_10110100`, `no_101101001100` | strings that never contain the trigger |
+| Accept sink | `contains_0010` | strings that contain `0010` |
+| Counting | `parity`, `mod_3_count_a`, `mod_5_count_a`, `even_a_even_b` | a count divisible by 2, 3, 5; both counts even |
+| First and last | `first_equals_last` | strings whose first and last symbols agree |
+
+`TASK_DFAS` maps each name to its `DFA`. `default_manifest(task)` returns the
+suite's `TaskManifest`: 50,000 training strings of length 4-32 with a tenth held
+out for validation, and 5,000 test strings of length 33-128. The three
+long-trigger sinks start training at lengths 9, 12 and 16. Any field can be
+overridden by keyword.
+
+`blocksmith_lm.dfa_dataset` writes and reads the datasets:
+
+```python
+from pathlib import Path
+from blocksmith_lm.dfa_dataset import build_task_data, load_train_valid_test, task_dir
+
+root = Path("data/fsm")
+build_task_data("ends_with_101", root, seed=1337)
+train, valid, test_short, test_long = load_train_valid_test(task_dir(root, "ends_with_101"))
+```
+
+```sh
+uv run python -m blocksmith_lm.dfa_dataset --task all --output-root data/fsm
+```
+
+Each task directory holds `train_metadata.jsonl`, `valid_metadata.jsonl` and
+`test_metadata.jsonl` (one record per string: `tokens`, `states`, `label`,
+`length`, `task`), the same strings as text in `train.txt`, `valid.txt` and
+`test.txt`, the vocabulary, and `manifest.json`. `load_train_valid_test` splits
+the test file into test-short (33-64) and test-long (65-128).
+
+Generation is deterministic in the seed, and the training pool, the validation
+split and the test pool use separate generators. A test pins the output bytes,
+so a dataset built by one version can be rebuilt by a later one.
+
+`build_task_data` also takes your own automaton and vocabulary:
+
+```python
+from blocksmith_lm import ends_with_dfa
+
+vocab = {"0": 0, "1": 1, "?": 2}
+dfa = ends_with_dfa("110", symbol_to_token_id=vocab)
+build_task_data("ends_with_110", root, dfa=dfa, vocab=vocab,
+                manifest_overrides={"train_lengths": [3, 16], "test_lengths": [17, 64]})
+```
+
+**Scope.** The automaton, the builders and the samplers work with any task and
+any vocabulary. The suite is one catalogue that several projects share, so that
+their datasets are the same byte for byte. A project with different tasks builds
+its own `DFA` objects and passes them in. Training loops, batching and padding
+stay with the project.
 
 ## Repository Layout
 
