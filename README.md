@@ -4,7 +4,7 @@ BlocksmithLM is a small, from-scratch language-model implementation in PyTorch, 
 
 It is intended as a readable research and experimentation codebase: the main model components are implemented directly, including embeddings, attention (RoPE / ALiBi), transformer and looped / MLP layouts, delta-rule and LSTM recurrences with per-step state hooks, activation taps, normalization, optimization utilities, checkpointing, tokenization, and a basic training/inference CLI.
 
-It also ships DFA task machinery: deterministic automata whose state after every prefix is exactly computable, with constrained samplers that keep both labels reachable at any length. Formal-language tasks give a probe an exact target to decode, which is why they sit alongside the models here rather than in any one experiment. See [DFA task machinery](#dfa-task-machinery).
+It also ships DFA task machinery: deterministic automata whose state after every prefix is exactly computable, with constrained samplers that keep both labels reachable at any length. A reference suite of 21 regular-language tasks is built on it, with deterministic dataset generation and loading. Formal-language tasks give a probe an exact target to decode, which is why they sit alongside the models here rather than in any one experiment. See [DFA task machinery](#dfa-task-machinery).
 
 ## Status
 
@@ -455,7 +455,7 @@ blocksmith-lm/
 
 ## Repository Scope
 
-BlocksmithLM is the general-purpose language-model package. Any project-specific experiments, research code, generated datasets, checkpoints, and run artifacts should live in separate repositories or ignored local directories.
+BlocksmithLM is the general-purpose language-model package. Any project-specific experiments, research code, generated datasets, checkpoints, and run artifacts should live in separate repositories or ignored local directories. The reference task suite ships as code only. Its datasets are generated on demand and are not stored here.
 
 Large artifacts such as model checkpoints, tokenized corpora, and training runs are intentionally excluded from the package repository.
 

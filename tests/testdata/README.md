@@ -35,3 +35,7 @@ data/TinyStoriesV2-GPT4-valid.txt
 ```
 
 Tests do not require these files. They are only needed for full `llm --train` runs.
+
+## License of the test data
+
+`corpus/microstories.txt` is an excerpt of TinyStories and stays under its license, [CDLA-Sharing-1.0](https://cdla.dev/sharing-1-0/). The repository's MIT license covers the code and the other files in this directory.

@@ -6,6 +6,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "James E. Allchin" }]
+keywords = ["transformer", "language-model", "pytorch", "interpretability", "formal-languages", "dfa"]
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "einops>=0.8",
@@ -19,6 +20,9 @@ dependencies = [
     "torch~=2.11.0",
     "tqdm>=4.67",
 ]
+
+[project.urls]
+Repository = "https://github.com/treeline-lab/blocksmith-lm"
 
 [build-system]
 requires = ["uv_build>=0.11.0,<0.12.0"]
