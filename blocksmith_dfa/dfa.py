@@ -3,7 +3,7 @@
 The DFA is the task substrate for formal-language experiments: the state after
 every prefix is exactly computable, so linear probes measure decodability
 rather than annotation quality. This module holds the automaton and the
-generic builders. `blocksmith_lm.dfa_suite` is a ready-made catalogue of tasks
+generic builders. `blocksmith_dfa.suite` is a ready-made catalogue of tasks
 built from them.
 """
 

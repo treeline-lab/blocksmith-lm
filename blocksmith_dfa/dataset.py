@@ -13,8 +13,8 @@ Each record holds the unpadded token ids, the automaton state after every
 symbol, the label, the length and the task name. Generation is deterministic
 in the seed.
 
-    python -m blocksmith_lm.dfa_dataset --task all --output-root data/fsm
-    python -m blocksmith_lm.dfa_dataset --task parity ends_with_101 --output-root data/fsm
+    python -m blocksmith_dfa.dataset --task all --output-root data/fsm
+    python -m blocksmith_dfa.dataset --task parity ends_with_101 --output-root data/fsm
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from pathlib import Path
 
 import numpy as np
 
-from blocksmith_lm.dfa import DFA
-from blocksmith_lm.dfa_sampling import generate_sample, load_jsonl, split_train_valid
-from blocksmith_lm.dfa_suite import (
+from blocksmith_dfa.dfa import DFA
+from blocksmith_dfa.sampling import generate_sample, load_jsonl, split_train_valid
+from blocksmith_dfa.suite import (
     FSM_VOCAB,
     TASK_DFAS,
     TEST_LONG_HI,
@@ -36,8 +36,7 @@ from blocksmith_lm.dfa_suite import (
     TEST_SHORT_LO,
     default_manifest,
 )
-from blocksmith_lm.task_manifest import TaskManifest
-from blocksmith_lm.train_bpe import build_fixed_vocab, save_vocab_merges
+from blocksmith_dfa.task_manifest import TaskManifest
 
 
 def to_stored_sample(sample: dict) -> dict:
@@ -106,6 +105,10 @@ def task_dir(output_root: Path, task: str) -> Path:
 
 def write_vocab(task_path: Path, vocab: dict[str, int] = FSM_VOCAB) -> Path:
     """Write the fixed vocabulary as `vocab.pickle` (tokenizer form) and `vocab.json`."""
+    # The pickle is the tokenizer format of blocksmith_lm. Importing it here
+    # keeps the rest of this package free of the model code and of torch.
+    from blocksmith_lm.train_bpe import build_fixed_vocab, save_vocab_merges
+
     vocab_path = task_path / "vocab.pickle"
     id_to_bytes, merges, token_to_id, ordered_tokens = build_fixed_vocab(vocab)
     save_vocab_merges(

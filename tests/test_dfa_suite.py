@@ -2,8 +2,8 @@ import itertools
 
 import pytest
 
-from blocksmith_lm.dfa import ends_with_dfa
-from blocksmith_lm.dfa_suite import (
+from blocksmith_dfa.dfa import ends_with_dfa
+from blocksmith_dfa.suite import (
     FSM_VOCAB,
     ID_TO_TOKEN,
     TASK_DFAS,

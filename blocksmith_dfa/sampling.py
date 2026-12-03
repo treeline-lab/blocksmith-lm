@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from blocksmith_lm.dfa import DFA
+from blocksmith_dfa.dfa import DFA
 
 
 def _candidate_symbols(

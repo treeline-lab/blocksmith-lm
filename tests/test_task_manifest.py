@@ -1,4 +1,4 @@
-from blocksmith_lm.task_manifest import TaskManifest
+from blocksmith_dfa.task_manifest import TaskManifest
 
 
 def test_defaults_and_dict_order():

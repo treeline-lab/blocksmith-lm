@@ -1,7 +1,7 @@
 [project]
 name = "blocksmith-lm"
-version = "0.9.0"
-description = "From-scratch PyTorch language models -- transformer, looped, MLP, delta-rule, LSTM -- with activation taps and DFA task machinery for interpretability experiments."
+version = "0.10.0"
+description = "From-scratch PyTorch language models -- transformer, looped, MLP, delta-rule, LSTM -- with activation taps, plus a companion package of DFA tasks for interpretability experiments."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -29,7 +29,7 @@ requires = ["uv_build>=0.11.0,<0.12.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "blocksmith_lm"
+module-name = ["blocksmith_lm", "blocksmith_dfa"]
 module-root = ""
 
 [tool.uv]

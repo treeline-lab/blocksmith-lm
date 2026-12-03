@@ -5,14 +5,14 @@ Twenty-one automata over a shared nine-token vocabulary: suffix tasks
 tasks (`parity`, `mod_*`, `even_a_even_b`) and `first_equals_last`. A model
 reads the string followed by `?` and predicts ACCEPT or REJECT.
 
-The suite is one catalogue, not the only one. `blocksmith_lm.dfa` and
-`blocksmith_lm.dfa_sampling` work with any automaton and any vocabulary.
+The suite is one catalogue, not the only one. `blocksmith_dfa.dfa` and
+`blocksmith_dfa.sampling` work with any automaton and any vocabulary.
 """
 
 from __future__ import annotations
 
-from blocksmith_lm.dfa import DFA, ends_with_dfa, mod_k_dfa, no_pattern_dfa
-from blocksmith_lm.task_manifest import TaskManifest
+from blocksmith_dfa.dfa import DFA, ends_with_dfa, mod_k_dfa, no_pattern_dfa
+from blocksmith_dfa.task_manifest import TaskManifest
 
 FSM_VOCAB: dict[str, int] = {
     "0": 0,

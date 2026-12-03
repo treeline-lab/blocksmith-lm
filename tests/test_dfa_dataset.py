@@ -4,15 +4,15 @@ import json
 import numpy as np
 import pytest
 
-from blocksmith_lm.dfa_dataset import (
+from blocksmith_dfa.dataset import (
     build_task_data,
     generate_dataset,
     load_train_valid_test,
     task_dir,
     to_stored_sample,
 )
-from blocksmith_lm.dfa_sampling import load_jsonl
-from blocksmith_lm.dfa_suite import FSM_VOCAB, TASK_DFAS, default_manifest
+from blocksmith_dfa.sampling import load_jsonl
+from blocksmith_dfa.suite import FSM_VOCAB, TASK_DFAS, default_manifest
 
 SMALL = {"num_train_samples": 400, "num_test_samples": 300}
 
@@ -110,7 +110,7 @@ def test_changing_the_test_size_leaves_training_data_alone(tmp_path):
 
 
 def test_custom_automaton(tmp_path):
-    from blocksmith_lm.dfa import ends_with_dfa
+    from blocksmith_dfa.dfa import ends_with_dfa
 
     dfa = ends_with_dfa("110", symbol_to_token_id={"0": 0, "1": 1})
     manifest = build_task_data("my_suffix", tmp_path, dfa=dfa, vocab={"0": 0, "1": 1, "?": 2},

@@ -1,6 +1,6 @@
 import numpy as np
 
-from blocksmith_lm.dfa import ends_with_dfa, mod_k_dfa, no_pattern_dfa
+from blocksmith_dfa.dfa import ends_with_dfa, mod_k_dfa, no_pattern_dfa
 
 
 def random_binary_strings(rng, count=200, max_len=24):

@@ -4,7 +4,7 @@ BlocksmithLM is a small, from-scratch language-model implementation in PyTorch, 
 
 It is intended as a readable research and experimentation codebase: the main model components are implemented directly, including embeddings, attention (RoPE / ALiBi), transformer and looped / MLP layouts, delta-rule and LSTM recurrences with per-step state hooks, activation taps, normalization, optimization utilities, checkpointing, tokenization, and a basic training/inference CLI.
 
-It also ships DFA task machinery: deterministic automata whose state after every prefix is exactly computable, with constrained samplers that keep both labels reachable at any length. A reference suite of 21 regular-language tasks is built on it, with deterministic dataset generation and loading. Formal-language tasks give a probe an exact target to decode, which is why they sit alongside the models here rather than in any one experiment. See [DFA task machinery](#dfa-task-machinery).
+The repository ships a second package beside it, `blocksmith_dfa`: deterministic automata whose state after every prefix is exactly computable, with constrained samplers that keep both labels reachable at any length. A reference suite of 21 regular-language tasks is built on it, with deterministic dataset generation and loading. Formal-language tasks give a probe an exact target to decode, which is why they ship with the models and not inside any one experiment. See [DFA tasks](#dfa-tasks-blocksmith_dfa).
 
 ## Status
 
@@ -12,11 +12,15 @@ The core transformer implementation is stable and used by several research exper
 
 ## Package
 
-The Python package is:
+One install provides two Python packages:
 
 ```python
-import blocksmith_lm
+import blocksmith_lm    # models, tokenizer, optimizers, training
+import blocksmith_dfa   # automata, samplers, the task suite, datasets
 ```
+
+`blocksmith_dfa` does not import `blocksmith_lm` or torch, so task and dataset
+code loads on its own.
 
 The GitHub repository name uses a hyphen:
 
@@ -24,10 +28,11 @@ The GitHub repository name uses a hyphen:
 blocksmith-lm
 ```
 
-The Python import package uses an underscore:
+The Python import packages use underscores:
 
 ```text
 blocksmith_lm
+blocksmith_dfa
 ```
 
 ## What Is Included
@@ -42,8 +47,8 @@ blocksmith_lm
 - Per-step state hooks on recurrent models (`StateHook` / `LSTMStateHook`) for probing or overwriting memory mid-sequence
 - Transformer blocks with RMSNorm and SwiGLU
 - BPE tokenizer utilities
-- DFA task machinery: automata with exact per-position ground-truth state, generic builders (ends-with, no-pattern, mod-k counting), and balanced constrained samplers (`dfa.py`, `dfa_sampling.py`)
-- A reference suite of 21 regular-language tasks with a shared vocabulary, and dataset generation and loading for it or for any other automaton (`dfa_suite.py`, `dfa_dataset.py`, `task_manifest.py`)
+- In `blocksmith_dfa`: automata with exact per-position ground-truth state, generic builders (ends-with, no-pattern, mod-k counting), and balanced constrained samplers (`dfa.py`, `sampling.py`)
+- In `blocksmith_dfa`: a reference suite of 21 regular-language tasks with a shared vocabulary, and dataset generation and loading for it or for any other automaton (`suite.py`, `dataset.py`, `task_manifest.py`)
 - Cross-entropy loss and softmax utilities, with optional `ignore_index` masking for padded, prompt-masked, or partially supervised batches
 - AdamW, learning-rate scheduling, and gradient clipping
 - Checkpoint save/load helpers
@@ -311,13 +316,13 @@ text = generate_completion(
 checkpoints) are delegated to optional `on_log` / `on_checkpoint` callbacks. To reload
 a trained run from disk for generation, use `load_model` / `LoadedModel`.
 
-## DFA task machinery
+## DFA tasks (`blocksmith_dfa`)
 
 Formal-language tasks are useful for interpretability work because the ground
 truth is exact. DFA state after every prefix is computable, so a linear probe
 measures whether the state is decodable rather than how good the annotation was.
-`blocksmith_lm.dfa` holds the automaton and
-the generic builders; `blocksmith_lm.dfa_sampling` holds the samplers.
+`blocksmith_dfa.dfa` holds the automaton and
+the generic builders; `blocksmith_dfa.sampling` holds the samplers.
 
 `DFA` is a frozen dataclass carrying an explicit transition table. `simulate`
 returns the per-position state, a validity flag that goes to 0 once a reject
@@ -325,7 +330,7 @@ sink is entered, the final state, and the accept/reject label.
 
 ```python
 import numpy as np
-from blocksmith_lm import (
+from blocksmith_dfa import (
     ends_with_dfa,
     generate_balanced_dataset,
     generate_sample,
@@ -363,12 +368,12 @@ Samples are plain dicts and stay unpadded; batching, padding, and model
 vocabularies are up to the caller. `pack_sample` produces the standard
 shape (`tokens`, `states`, `valid_so_far`, `final_state`, `label`, `length`,
 `task`, `symbols`), and `split_train_valid` handles the train/validation split.
-`write_jsonl` and `load_jsonl` cover the on-disk round trip; both live on
-`blocksmith_lm.dfa_sampling` rather than the top-level package.
+`write_jsonl` and `load_jsonl` cover the on-disk round trip; both live in
+`blocksmith_dfa.sampling`.
 
 ### Reference task suite
 
-`blocksmith_lm.dfa_suite` is a catalogue of 21 automata over one nine-token
+`blocksmith_dfa.suite` is a catalogue of 21 automata over one nine-token
 vocabulary (`FSM_VOCAB`: `0 1 a b ? ACCEPT REJECT <PAD> <EOS>`). A model reads
 the string followed by `?` and predicts `ACCEPT` or `REJECT`.
 
@@ -386,11 +391,11 @@ out for validation, and 5,000 test strings of length 33-128. The three
 long-trigger sinks start training at lengths 9, 12 and 16. Any field can be
 overridden by keyword.
 
-`blocksmith_lm.dfa_dataset` writes and reads the datasets:
+`blocksmith_dfa.dataset` writes and reads the datasets:
 
 ```python
 from pathlib import Path
-from blocksmith_lm.dfa_dataset import build_task_data, load_train_valid_test, task_dir
+from blocksmith_dfa import build_task_data, load_train_valid_test, task_dir
 
 root = Path("data/fsm")
 build_task_data("ends_with_101", root, seed=1337)
@@ -398,14 +403,16 @@ train, valid, test_short, test_long = load_train_valid_test(task_dir(root, "ends
 ```
 
 ```sh
-uv run python -m blocksmith_lm.dfa_dataset --task all --output-root data/fsm
+uv run python -m blocksmith_dfa.dataset --task all --output-root data/fsm
 ```
 
 Each task directory holds `train_metadata.jsonl`, `valid_metadata.jsonl` and
 `test_metadata.jsonl` (one record per string: `tokens`, `states`, `label`,
 `length`, `task`), the same strings as text in `train.txt`, `valid.txt` and
 `test.txt`, the vocabulary, and `manifest.json`. `load_train_valid_test` splits
-the test file into test-short (33-64) and test-long (65-128).
+the test file into test-short (33-64) and test-long (65-128). `vocab.pickle` is
+in the tokenizer format of `blocksmith_lm`, so writing it is the one step that
+imports the model package.
 
 Generation is deterministic in the seed, and the training pool, the validation
 split and the test pool use separate generators. A test pins the output bytes,
@@ -414,7 +421,7 @@ so a dataset built by one version can be rebuilt by a later one.
 `build_task_data` also takes your own automaton and vocabulary:
 
 ```python
-from blocksmith_lm import ends_with_dfa
+from blocksmith_dfa import ends_with_dfa
 
 vocab = {"0": 0, "1": 1, "?": 2}
 dfa = ends_with_dfa("110", symbol_to_token_id=vocab)
@@ -434,7 +441,8 @@ Expected layout:
 
 ```text
 blocksmith-lm/
-  blocksmith_lm/        # Python package source
+  blocksmith_lm/        # Model package: transformer and other language models, training
+  blocksmith_dfa/       # Task package: automata, samplers, task suite, datasets
   tests/                # Package tests
   examples/             # Smoke scripts and minimal training examples
   data/                 # Local datasets and tokenized corpora; ignored by Git
@@ -443,7 +451,7 @@ blocksmith-lm/
   README.md
 ```
 
-`blocksmith_lm/` is the only importable package directory. It should contain reusable models, tokenizers, optimizations, checkpointing, and training code.
+`blocksmith_lm/` and `blocksmith_dfa/` are the two importable package directories. `blocksmith_lm/` contains reusable models, tokenizers, optimizations, checkpointing, and training code. `blocksmith_dfa/` contains the automata, the task suite and dataset generation, and does not depend on the model package.
 
 `tests/` is used for package tests.
 
